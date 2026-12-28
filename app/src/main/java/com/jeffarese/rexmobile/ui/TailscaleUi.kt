@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -85,15 +86,22 @@ internal fun openTailscaleApp(context: Context, app: Tailscale) {
 
 /**
  * Open Tailscale's sign-in page over the app, as a custom tab of the user's own browser, where they may already be
- * signed in: an ordinary browser opens it where there are no custom tabs.
+ * signed in: an ordinary browser opens it where there are no custom tabs. It is a sheet that leaves the top of the
+ * app in sight, where the browser can: Android freezes an app soon after another covers it, and some phones do so
+ * whatever the app runs, so it wouldn't see the sign-in finish.
  */
-internal fun openSignInPage(context: Context, url: String) {
+internal fun openSignInPage(activity: Activity, url: String) {
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         // What makes it a custom tab, as androidx.browser does: a session, even none.
         .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
-    runCatching { context.startActivity(intent) }
-        .onFailure { Toast.makeText(context, "No browser to sign in with", Toast.LENGTH_LONG).show() }
+        .putExtra("androidx.browser.customtabs.extra.INITIAL_ACTIVITY_HEIGHT_PX", activity.resources.displayMetrics.heightPixels * 85 / 100)
+    // For a result nobody reads: Chrome makes a sheet only for an app it can tell is asking.
+    @Suppress("DEPRECATION")
+    runCatching { activity.startActivityForResult(intent, SIGN_IN_PAGE) }
+        .onFailure { Toast.makeText(activity, "No browser to sign in with", Toast.LENGTH_LONG).show() }
 }
+
+private const val SIGN_IN_PAGE = 0x7a11
 
 /**
  * How this phone reaches the tailnet, and what to do about it: sign in, finish signing in, or nothing. For a card

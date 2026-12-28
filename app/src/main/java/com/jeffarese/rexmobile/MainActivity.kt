@@ -152,10 +152,16 @@ class MainActivity : ComponentActivity() {
                 val appearance by model.settings.appearance.flow.collectAsState()
                 LaunchedEffect(appearance) { startingTheme(appearance) }
                 // Signing in to Tailscale happens in the browser, over the app, which comes back in front once it's done.
-                LaunchedEffect(Unit) { model.tailnet.pages.collect { openSignInPage(this@MainActivity, it) } }
+                LaunchedEffect(Unit) {
+                    model.tailnet.pages.collect {
+                        SignInService.start(this@MainActivity)
+                        openSignInPage(this@MainActivity, it)
+                    }
+                }
                 LaunchedEffect(Unit) {
                     model.tailnet.arrivals.collect {
-                        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) runCatching {
+                        // Still in sight, but not resumed, under a sheet.
+                        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) runCatching {
                             startActivity(
                                 Intent(this@MainActivity, MainActivity::class.java)
                                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),

@@ -47,6 +47,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Stays connected to the user's own terminal servers to notify them when a coding agent needs them" />
         </service>
+        <!-- Keeps the app awake while the user signs in to Tailscale in the browser. -->
+        <service
+            android:name=".SignInService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
         <!-- Looks for and installs Chompy's updates while it is closed. The play build leaves it out. -->
         <service
             android:name=".UpdateJob"

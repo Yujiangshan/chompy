@@ -16,6 +16,7 @@ import androidx.core.os.bundleOf
 import com.jeffarese.rexmobile.AnswerReceiver
 import com.jeffarese.rexmobile.MainActivity
 import com.jeffarese.rexmobile.R
+import com.jeffarese.rexmobile.SignInService
 import com.jeffarese.rexmobile.WatchService
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.QuestionTab
@@ -60,6 +61,12 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
         system?.createNotificationChannel(
             NotificationChannel(CHANNEL_WATCHING, "Watching in the background", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Shown while Chompy stays connected to tell you about your agents"
+                setShowBadge(false)
+            },
+        )
+        system?.createNotificationChannel(
+            NotificationChannel(CHANNEL_SIGNING_IN, "Signing in to Tailscale", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Shown while you sign in to Tailscale in the browser"
                 setShowBadge(false)
             },
         )
@@ -226,6 +233,22 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
         postNotification(UPDATED_ID, notification)
     }
 
+    /** What Android shows for [SignInService], while the browser is in front. */
+    fun signingIn(): Notification = NotificationCompat.Builder(context, CHANNEL_SIGNING_IN)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle("Signing in to Tailscale")
+        .setContentText("Chompy comes back by itself once you're done in the browser")
+        .setOngoing(true)
+        .setSilent(true)
+        .setContentIntent(
+            PendingIntent.getActivity(
+                context, 3,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+        .build()
+
     private fun openPane(hostId: String, sessionId: String, blockId: String): PendingIntent =
         // One per pane, so each opens its own.
         PendingIntent.getActivity(
@@ -273,11 +296,13 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
         const val CHANNEL_PROGRAMS = "programs"
         const val CHANNEL_WATCHING = "watching"
         const val CHANNEL_UPDATES = "updates"
+        const val CHANNEL_SIGNING_IN = "signing_in"
         /** The one channel every alert went to before they had a channel each. */
         private const val OLD_CHANNEL_ALERTS = "alerts"
         const val ALERT_ID = 1
         const val WATCHING_ID = 2
         const val UPDATED_ID = 3
+        const val SIGNING_IN_ID = 4
         const val ACTION_OPEN_PANE = "com.jeffarese.rexmobile.OPEN_PANE"
         const val ACTION_ANSWER = "com.jeffarese.rexmobile.ANSWER"
         const val EXTRA_HOST = "host_id"

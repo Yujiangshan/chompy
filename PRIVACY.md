@@ -48,7 +48,7 @@ remove the phone there if you didn't sign out first.
 |---|---|
 | Internet, network state | To reach your servers, and to reconnect when the phone changes network |
 | Notifications | To say when an agent needs you, finishes or fails |
-| Foreground service | To keep connected to your servers while the app is away, if you turn on Notify when away |
+| Foreground service | To keep connected to your servers while the app is away, if you turn on Notify when away, and to notice when you finish signing in to Tailscale in the browser |
 | Run in the background (battery) | Asked for when you turn on Notify when away, so Android doesn't close that connection |
 | Vibrate | For alerts while the app is open |
 | Install apps, update without asking (GitHub version only) | To install Chompy's own updates, from Android 12 without asking each time. The Google Play version has neither |

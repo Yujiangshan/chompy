@@ -141,7 +141,7 @@ What a terminal shows, what the user types, the photos and files they attach, th
 user's own server, chosen by them, and never to the developer or a third party, so they are not
 declared as collected.
 
-**Foreground service permissions.** One service, of type *special use*, with this description:
+**Foreground service permissions.** One service to declare, of type *special use*, with this description:
 
 > Notify when away, which is off until the user turns it on in the welcome or in Settings › Alerts. While
 > it is on, the service keeps a connection open to each of the user's own Rex servers, so that when a
@@ -150,6 +150,9 @@ declared as collected.
 > so there is no push service that could wake the app instead. If the service were stopped or deferred,
 > the user wouldn't learn that an agent is blocked waiting for them, and the agent would stay stuck. The
 > service shows an ongoing notification with what it is watching, and a Stop action.
+
+A second service, of type *short service*, runs for at most three minutes while the user signs in to Tailscale in
+the browser. Play asks for no declaration for that type.
 
 The video is `build/demo/away-raw.mp4`, from [`away.sh`](../demo/away.sh), uploaded as an unlisted
 YouTube video.
