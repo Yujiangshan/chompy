@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,11 +39,15 @@ import com.jeffarese.rexmobile.model.Appearance
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.LaunchMachine
 import com.jeffarese.rexmobile.model.Notifier
+import com.jeffarese.rexmobile.model.TailnetState
+import androidx.lifecycle.Lifecycle
 import com.jeffarese.rexmobile.ui.AlertBanner
 import com.jeffarese.rexmobile.ui.CrashScreen
 import com.jeffarese.rexmobile.ui.HomeScreen
 import com.jeffarese.rexmobile.ui.HapticsFromSettings
 import com.jeffarese.rexmobile.ui.HostsScreen
+import com.jeffarese.rexmobile.ui.LocalOwnTailnet
+import com.jeffarese.rexmobile.ui.openSignInPage
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.RexTheme
 import com.jeffarese.rexmobile.ui.SettingsScreen
@@ -146,6 +151,19 @@ class MainActivity : ComponentActivity() {
                 val model = remember { (application as RexMobileApp).model }
                 val appearance by model.settings.appearance.flow.collectAsState()
                 LaunchedEffect(appearance) { startingTheme(appearance) }
+                // Signing in to Tailscale happens in the browser, over the app, which comes back in front once it's done.
+                LaunchedEffect(Unit) { model.tailnet.pages.collect { openSignInPage(this@MainActivity, it) } }
+                LaunchedEffect(Unit) {
+                    model.tailnet.arrivals.collect {
+                        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) runCatching {
+                            startActivity(
+                                Intent(this@MainActivity, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                        }
+                    }
+                }
+                val tailnetState by model.tailnet.state.collectAsState()
                 val firstRun = remember { FirstRun(this) }
                 var stack by remember {
                     mutableStateOf(listOf(if (firstRun.shouldShow(model.hostStore.hosts.value)) Screen.Welcome else Screen.Home))
@@ -215,7 +233,7 @@ class MainActivity : ComponentActivity() {
 
                 // No background of its own: the window's, kept in Rex.bg above, is already behind every screen.
                 // Another full-screen fill under each screen's own costs the GPU on every frame.
-                HapticsFromSettings(model.settings) { Box(Modifier.fillMaxSize()) {
+                HapticsFromSettings(model.settings) { CompositionLocalProvider(LocalOwnTailnet provides (tailnetState is TailnetState.On)) { Box(Modifier.fillMaxSize()) {
                     nav.AnimatedContent(
                         transitionSpec = {
                             val forward = !back && targetState !is Screen.Home
@@ -280,7 +298,7 @@ class MainActivity : ComponentActivity() {
                             paneRequest = null
                         }
                     }
-                } }
+                } } }
             }
         }
     }

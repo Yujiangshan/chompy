@@ -61,6 +61,20 @@ public final class TerminalView extends View {
      */
     private int mReportedColumns, mReportedRows;
 
+    /** The height the terminal's rows are counted for, or 0 for the view's own. See {@link #setSizingHeight(int)}. */
+    private int mSizingHeight;
+    /** While the view is too short for the screen: the rows down to the last one in use, which should show. */
+    private int mLiftRows = Integer.MAX_VALUE;
+    /** The row of a visible cursor, which should show too, or MAX_VALUE without one. */
+    private int mLiftCursorRow = Integer.MAX_VALUE;
+    private boolean mLiftPosted;
+    /** How long output may change which rows are in use before the screen moves for it, so half a redraw doesn't. */
+    private static final int LIFT_SETTLE_MS = 100;
+    private final Runnable mUpdateLift = () -> {
+        mLiftPosted = false;
+        updateLift();
+    };
+
     public TerminalRenderer mRenderer;
 
     public TerminalViewClient mClient;
@@ -125,7 +139,7 @@ public final class TerminalView extends View {
     /** The cell a drag or fling sent to the {@link WheelSink} points at: where the finger went down. */
     private int mWheelColumn, mWheelRow;
     /** Most lines one fling sends to the {@link WheelSink}, in screens. */
-    private static final int MAX_FLING_WHEEL_SCREENS = 3;
+    public static final int MAX_FLING_WHEEL_SCREENS = 3;
 
     /** The last {@link TerminalViewClient#onScrollbackChanged(int)} value, so it is only called on a change. */
     private int mReportedScrollback = -1;
@@ -525,10 +539,15 @@ public final class TerminalView extends View {
             }
             stopScrolling();
             mScroll.toBottom();
+            updateLift();
         }
         if (mEmulator == null) return;
 
         followOutput();
+        if (!mLiftPosted && rowsOverflowPixels() > 0) {
+            mLiftPosted = true;
+            postDelayed(mUpdateLift, LIFT_SETTLE_MS);
+        }
         if (!isSelectingText() && !mThumbDragging && scrollGoesToProgram() && !mScroll.isAtBottom()) {
             // The program now takes the scrolling, such as one that turned on mouse reporting on the main screen: a
             // finger can't scroll back down, and taps are reported at screen rows, not the history rows shown.
@@ -1263,13 +1282,27 @@ public final class TerminalView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         updateSize();
+        updateLift();
+    }
+
+    /**
+     * Count the terminal's rows for a view {@code height} pixels tall whatever this one's height is, or for its own
+     * height if 0. A keyboard over the view then leaves the remote terminal's size alone: a new size makes many
+     * programs clear the screen and print a whole session again, twice for each message typed. The rows that don't fit
+     * meanwhile are handled by {@link #getBottomLiftPixels()}.
+     */
+    public void setSizingHeight(int height) {
+        if (height == mSizingHeight) return;
+        mSizingHeight = height;
+        updateSize();
+        updateLift();
     }
 
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
         int viewWidth = getWidth();
-        int viewHeight = getHeight();
-        if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
+        int viewHeight = mSizingHeight > 0 ? mSizingHeight : getHeight();
+        if (viewWidth == 0 || getHeight() == 0 || mTermSession == null) return;
         // A font that hasn't measured yet has no size to divide by.
         if (mRenderer.mFontWidth <= 0 || mRenderer.mFontLineSpacing <= 0) return;
 
@@ -1361,16 +1394,46 @@ public final class TerminalView extends View {
     }
 
     /**
-     * How far the screen is drawn up, in pixels, so its bottom row shows while the emulator has more rows than fit:
-     * after the view shrinks, as when the keyboard opens, until the remote takes the new size. The rows being typed on
-     * are at the bottom, so the top ones are the ones to go. History keeps the same lift, so a drag moves the text with
-     * the finger instead of jumping by the lift as it leaves the bottom; meanwhile as many of the oldest rows are out
-     * of reach.
+     * How far the screen is drawn up, in pixels, while the emulator has more rows than fit, as when the keyboard is
+     * open: enough for the last row in use to show, since the rows being typed on are at the bottom, but never so far
+     * that a visible cursor goes off the top, as in an editor. A screen used only at its top, such as a new shell's,
+     * stays where it is. History keeps the same lift, so a drag moves the text with the finger instead of jumping by
+     * the lift as it leaves the bottom; meanwhile as many of the oldest rows are out of reach.
+     * <p>
+     * Negative, so drawn down, while the view is taller than the height its rows are counted for: as the keyboard
+     * comes and goes the tabs above are away, and the text shouldn't move up into their place and back.
      */
     public int getBottomLiftPixels() {
+        if (mSizingHeight > 0 && getHeight() > mSizingHeight) return mSizingHeight - getHeight();
+        int over = rowsOverflowPixels();
+        if (over <= 0) return 0;
+        long lineHeight = mRenderer.mFontLineSpacing;
+        long lift = mRenderer.mFontLineSpacingAndAscent + mLiftRows * lineHeight - getHeight();
+        return (int) Math.max(0, Math.min(over, Math.min(lift, mLiftCursorRow * lineHeight)));
+    }
+
+    /** By how many pixels the screen's rows are taller than the view, 0 or less when they fit. */
+    private int rowsOverflowPixels() {
         if (mEmulator == null || mRenderer.mFontLineSpacing <= 0) return 0;
-        int needed = mRenderer.mFontLineSpacingAndAscent + mEmulator.mRows * mRenderer.mFontLineSpacing;
-        return Math.max(0, needed - getHeight());
+        return mRenderer.mFontLineSpacingAndAscent + mEmulator.mRows * mRenderer.mFontLineSpacing - getHeight();
+    }
+
+    /** Look again at which rows have to show. Not in history or a selection, where the text should stay put. */
+    private void updateLift() {
+        if (rowsOverflowPixels() <= 0) {
+            mLiftRows = mLiftCursorRow = Integer.MAX_VALUE;
+            return;
+        }
+        if (!mScroll.isAtBottom() || isSelectingText()) return;
+        int before = getBottomLiftPixels();
+        boolean cursor = mEmulator.isCursorEnabled();
+        int cursorRow = mEmulator.getCursorRow();
+        TerminalBuffer screen = mEmulator.getScreen();
+        int rows = mEmulator.mRows;
+        while (rows > 0 && !(cursor && rows - 1 == cursorRow) && !screen.allocateFullLineIfNecessary(rows - 1).showsSomething()) rows--;
+        mLiftRows = rows;
+        mLiftCursorRow = cursor ? cursorRow : Integer.MAX_VALUE;
+        if (getBottomLiftPixels() != before) invalidate();
     }
 
     /** How far the top row is drawn up: part of a row while scrolling, and the lift while the screen doesn't fit. */

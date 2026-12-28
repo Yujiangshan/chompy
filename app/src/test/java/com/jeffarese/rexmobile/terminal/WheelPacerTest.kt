@@ -181,6 +181,27 @@ class WheelPacerTest {
     }
 
     @Test
+    fun aFlingOnASlowLinkArrivesInAFewRoundTrips() {
+        // Three screens of 40 lines at once, with 120 ms there and back.
+        for (isClaude in listOf(true, false)) {
+            val pacer = WheelPacer().apply { claude = isClaude }
+            val claude = ClaudeWheel().apply { dir = -1 }
+            pacer.add(-120, backlog = 120)
+            var now = 10_000L
+            var scrolled = 0
+            var trips = 0
+            while (pacer.pending != 0) {
+                val events = pacer.next(now, busy = false)
+                repeat(abs(events)) { scrolled += if (isClaude) claude.event(-1, now.toDouble()) else 1 }
+                trips++
+                now += 120
+            }
+            assertTrue("scrolled $scrolled", abs(scrolled - 120) <= 6)
+            assertTrue("took $trips round trips", trips <= if (isClaude) 5 else 8)
+        }
+    }
+
+    @Test
     fun turningBackAndForthNeverStartsWheelMode() {
         // Up 3, down 1, up 2, down 1, up 4 lines, a few frames each: what a wobbly thumb does.
         val moves = listOf(-1, -1, -1, 0, 1, 0, -1, -1, 0, 1, 0, -1, -1, -1, -1)

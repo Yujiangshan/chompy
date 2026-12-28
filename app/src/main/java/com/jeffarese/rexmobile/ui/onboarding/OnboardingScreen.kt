@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,7 +84,10 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.R
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.HostStore
+import com.jeffarese.rexmobile.model.TailnetState
 import com.jeffarese.rexmobile.ui.Rex
+import com.jeffarese.rexmobile.ui.TailscaleSignIn
+import com.jeffarese.rexmobile.ui.rememberTailscaleApp
 import com.jeffarese.rexmobile.ui.readableWidth
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -92,8 +96,6 @@ import kotlinx.coroutines.launch
 
 /** For a host's address: a URL keyboard with nothing corrected, moving on to the name. Hosts' dialog uses it too. */
 val AddressKeyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)
-
-private const val TAILSCALE_PLAY = "https://play.google.com/store/apps/details?id=com.tailscale.ipn"
 
 /**
  * The first-run walkthrough: what the app is, what to turn on on the Mac and this phone, adding the Mac
@@ -129,7 +131,7 @@ fun OnboardingScreen(model: AppModel, onDone: () -> Unit) {
         ) { s ->
             when (s) {
                 0 -> WelcomeStep(onNext = { step = 1 })
-                1 -> MacStep(onNext = { step = 2 })
+                1 -> MacStep(model, onNext = { step = 2 })
                 2 -> ConnectStep(model, onAdded = ::onAdded)
                 else -> NotifyStep(model, onDone)
             }
@@ -202,8 +204,7 @@ private fun Feature(icon: ImageVector, title: String, body: String) {
 }
 
 @Composable
-private fun MacStep(onNext: () -> Unit) {
-    val context = LocalContext.current
+private fun MacStep(model: AppModel, onNext: () -> Unit) {
     StepLayout("I've done this", onNext) {
         Text("Set up your Mac", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
         Text("Your phone reaches Rex over Tailscale. Rex has it built in, so the Mac needs nothing else installed.", color = Rex.textDim)
@@ -214,18 +215,7 @@ private fun MacStep(onNext: () -> Unit) {
             )
             Command("rex server tailscale on", "also works, until the server restarts")
         }
-        SetupCard(2, "Connect this phone to Tailscale") {
-            Text(
-                "Install Tailscale here and sign in to the same tailnet. Use the Mac's Tailscale account, " +
-                    "unless Limit access to your Tailscale account is off in Rex.",
-                color = Rex.textDim, fontSize = 14.sp, lineHeight = 20.sp,
-            )
-            TextButton(
-                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TAILSCALE_PLAY))) } },
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.height(32.dp),
-            ) { Text("Get Tailscale", color = Rex.accent) }
-        }
+        SetupCard(2, "Connect this phone to Tailscale") { TailscaleSignIn(model.tailnet, rememberTailscaleApp()) }
         SetupCard(3, "Find the Mac's address") {
             Text(
                 "Rex's Server settings show it once HTTPS is ready, such as mac-rex.tail1234.ts.net. Or on the Mac run",
@@ -268,7 +258,10 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val context = LocalContext.current
-    val step = remember { AddHostStep(model.hostStore, { tailscaleState(context) }) { url -> testConnection(model.http, url) } }
+    val tailnetState by model.tailnet.state.collectAsState()
+    // The app's own node or the Tailscale app: either does.
+    fun tailscale() = if (model.tailnet.carries) Tailscale.ON else tailscaleState(context)
+    val step = remember { AddHostStep(model.hostStore, ::tailscale) { url -> testConnection(model.http, url) } }
     var address by rememberSaveable { mutableStateOf("") }
     var label by rememberSaveable { mutableStateOf("") }
     var probe by remember { mutableStateOf<Probe>(Probe.Idle) }
@@ -295,11 +288,12 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
     // or when the user comes back from its app.
     (probe as? Probe.NeedsTailscale)?.let { waiting ->
         fun retryIfOn() {
-            if (probe != waiting || tailscaleState(context) != Tailscale.ON) return
+            if (probe != waiting || tailscale() != Tailscale.ON) return
             probe = Probe.Idle
             connect()
         }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { retryIfOn() }
+        LaunchedEffect(waiting, tailnetState) { retryIfOn() }
         DisposableEffect(waiting) {
             val watch = NetworkWatch(context) { retryIfOn() }
             watch.start()
@@ -350,27 +344,9 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
             }
             is Probe.Invalid -> Text(p.message, color = Rex.error, fontSize = 13.sp)
             is Probe.NeedsTailscale -> ResultCard {
-                CircularProgressIndicator(Modifier.padding(top = 3.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val missing = p.state == Tailscale.MISSING
-                    Text(if (missing) "This phone needs Tailscale" else "Tailscale is off", color = Rex.text, fontWeight = FontWeight.Medium)
-                    Text(
-                        "${hostOf(p.url)} is on a tailnet. " +
-                            (if (missing) "Install Tailscale and sign in to the Mac's tailnet" else "Turn Tailscale on") +
-                            ", and Chompy connects by itself.",
-                        color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp,
-                    )
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                val open = if (missing) Intent(Intent.ACTION_VIEW, Uri.parse(TAILSCALE_PLAY))
-                                else context.packageManager.getLaunchIntentForPackage(TAILSCALE_PACKAGE)
-                                context.startActivity(open)
-                            }
-                        },
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) { Text(if (missing) "Get Tailscale" else "Open Tailscale", color = Rex.accent) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${hostOf(p.url)} is on a tailnet", color = Rex.text, fontWeight = FontWeight.Medium)
+                    TailscaleSignIn(model.tailnet, p.state)
                 }
             }
             is Probe.Connected -> ResultCard {
@@ -390,7 +366,7 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
                     Dot(Rex.offline)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Couldn't connect", color = Rex.text, fontWeight = FontWeight.Medium)
-                        Text(p.hint, color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp)
+                        Text(hint(p.problem, p.url, p.detail, tailnetState is TailnetState.On), color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp)
                         if (p.problem != Problem.OTHER) p.detail?.let { Text(it, color = Rex.textFaint, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2) }
                     }
                 }

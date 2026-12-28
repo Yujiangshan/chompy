@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
@@ -66,15 +67,20 @@ private const val MAX_TERMINALS = 6
 /** The app's long-lived state: the hosts, their connections, and alerts. */
 class AppModel(
     private val context: Context,
-    val http: OkHttpClient = OkHttpClient.Builder()
+    http: OkHttpClient? = null,
+    /** The app's own place on the user's tailnet, once they sign in to Tailscale here. */
+    val tailnet: Tailnet = Tailnet(context),
+) {
+    val http: OkHttpClient = http ?: OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         // Pings find a dead control connection, such as after the phone changed networks, on the
         // server's own schedule. The pong waits behind a large response, so a slow link needs the time.
         // Data connections send none: see BlockStream.
         .pingInterval(30, TimeUnit.SECONDS)
-        .build(),
-) {
+        .proxySelector(tailnet.proxies)
+        .build()
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val hostStore = HostStore(context)
@@ -170,7 +176,7 @@ class AppModel(
         context, scope,
         BuildConfig.UPDATE_REPO.takeIf { it.isNotBlank() }?.let { repo ->
             // Downloads need a read timeout, which the hosts' long-lived sockets go without.
-            ReleaseFeed(repo, http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build())
+            ReleaseFeed(repo, this.http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build())
         },
         untilAway = ::untilAway,
     )
@@ -246,6 +252,12 @@ class AppModel(
             })
         }
         networkWatch.start()
+        // Hosts that couldn't be reached without it are tried at once.
+        scope.launch {
+            tailnet.state.map { it is TailnetState.On }.distinctUntilChanged().collect { on ->
+                if (on) _connections.value.forEach { it.ensureAlive() }
+            }
+        }
         if (updater.enabled) UpdateJob.schedule(context)
         // At once, so the first frame is already in the theme's colors. No terminal is open yet. The theme is
         // one the app wore before, kept apart from the rest (see Themes), or its own look, which reads none.
@@ -273,6 +285,7 @@ class AppModel(
                     if (!foreground && backgroundJob?.isActive != true) {
                         closedWhileAway = true
                         _connections.value.forEach { it.disconnect() }
+                        tailnet.stop()
                     }
                 }
             }
@@ -473,6 +486,7 @@ class AppModel(
     fun onForeground() {
         foreground = true
         backgroundJob?.cancel()
+        tailnet.start()
         // What they said is on Home now, as each tab's dot.
         notifier.cancelAll()
         if (settings.watchInBackground.value) startWatching()
@@ -576,6 +590,7 @@ class AppModel(
             if (!foreground && !settings.watchInBackground.value) {
                 closedWhileAway = true
                 _connections.value.forEach { it.disconnect() }
+                tailnet.stop()
             }
         }
     }

@@ -76,11 +76,17 @@ private val SHELLS = setOf(
 
 private val DEFAULT_WINDOW_LABEL = Regex("^Window [0-9a-f]{6,}$")
 
+/** The spinner frames agents animate at the start of a title, such as Codex's Braille dots and Claude Code's stars. */
+private val LEADING_SPINNER = Regex("^\\s*(?:[\\x{2800}-\\x{28FF}]+\\s*|[·✢✱-✽*◐-◓◜-◟◴-◷]\\s+)+")
+
+/** [title] without the spinner in front, which changes several times a second: rows sorted by title would keep trading places. */
+internal fun withoutSpinner(title: String): String = title.replace(LEADING_SPINNER, "").trim()
+
 /** The main line for a block: an agent's task, the terminal title, or the program. */
 fun blockTitle(meta: BlockMeta?, fallback: String = "Terminal"): String {
     if (meta == null) return fallback
-    meta.taskTitle?.let { return it }
-    val title = meta.title.trim()
+    meta.taskTitle?.let(::withoutSpinner)?.takeIf { it.isNotEmpty() }?.let { return it }
+    val title = withoutSpinner(meta.title)
     val program = displayProgram(meta)
     if (title.isNotEmpty() && !title.equals(program, ignoreCase = true) && !looksLikePrompt(title)) return title
     return program.ifBlank { fallback }

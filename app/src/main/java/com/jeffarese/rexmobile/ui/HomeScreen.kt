@@ -448,6 +448,7 @@ fun HomeScreen(
                     }
                 }
                 item("update") { UpdateCard(model.updater, onOpen = { updateSheet = true }) }
+                item("tailnet") { TailnetCard(model.tailnet) }
                 if (searching) item("search") {
                     PaneSearch(
                         query, "Search hosts, tasks or folders", onChange = { query = it },
@@ -1390,7 +1391,7 @@ fun ConnectionDot(status: ConnStatus) {
 @Composable
 internal fun HostProblem(error: String, url: String, color: Color = Rex.textDim, fontSize: TextUnit = 14.sp) {
     val problem = classify(error)
-    Text(hint(problem, url, error), color = color, fontSize = fontSize)
+    Text(hint(problem, url, error, LocalOwnTailnet.current), color = color, fontSize = fontSize)
     // The hint for an error it can't place already quotes it.
     if (problem != Problem.OTHER) {
         Text(error, color = Rex.textFaint, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

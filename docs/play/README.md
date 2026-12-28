@@ -133,6 +133,9 @@ from Google's code scanner, which pairing uses
   - *App info and performance › Diagnostics*: the device's model and Android version, the app's
     package and version, the scan's latency, error codes.
   - *Device or other IDs*: a per-installation identifier.
+- *Device or other IDs* is also for **App functionality**: if the user signs in to Tailscale in the app, its
+  library gives Tailscale the device's public keys and a name, which is how a tailnet knows a device. Optional
+  too, and encrypted in transit.
 
 What a terminal shows, what the user types, the photos and files they attach, the files they open in the file browser and their agents' status go only between the phone and the
 user's own server, chosen by them, and never to the developer or a third party, so they are not
@@ -164,5 +167,5 @@ push messages, so the connection is the only way to hear from them.
    What's new. Play reviews it, which can take from hours to days, so GitHub gets each version first.
 
 Play raises the API level apps must target each August: since 31 August 2026 it is 36, which the app
-targets. Native code must load on phones with 16 KB memory pages: `libandroidx.graphics.path.so` and
-`librexterm.so` both align their segments to 16 KB, as `llvm-readelf -lW` shows (`0x4000`).
+targets. Native code must load on phones with 16 KB memory pages: `libandroidx.graphics.path.so`,
+`librexterm.so` and `libtailnet.so` all align their segments to 16 KB, as `llvm-readelf -lW` shows (`0x4000`).

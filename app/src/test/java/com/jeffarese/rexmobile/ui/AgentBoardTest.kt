@@ -114,6 +114,27 @@ class AgentBoardTest {
     }
 
     @Test
+    fun aSpinnerInTheTitleDoesntReorderWorkingAgents() {
+        // Codex animates a Braille spinner at the start of its title, each session at its own frame.
+        fun order(first: String, second: String) = board(
+            "b" to meta(status("working"), title = "$first Profile game performance | empire"),
+            "a" to meta(status("working"), title = "$second Analyze metrics | empire"),
+        ).map { it.blockId }
+        val frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".map(Char::toString)
+        for (one in frames) for (other in frames) assertEquals(listOf("a", "b"), order(one, other))
+    }
+
+    @Test
+    fun onlyASpinnerIsTakenOffATitle() {
+        assertEquals("Fix login", blockTitle(meta(title = "⠋ Fix login")))
+        assertEquals("Fix login", blockTitle(meta(title = "✳ Fix login")))
+        assertEquals("Fix login", blockTitle(meta(ProgramStatus(state = "working", title = "⠙ Fix login"))))
+        for (kept in listOf("[1/3] build", ".config", "🚀 Deploy", "~/src/app", "(main) build")) {
+            assertEquals(kept, blockTitle(meta(title = kept)))
+        }
+    }
+
+    @Test
     fun theDetailLineDoesntRepeatTheTitleOrTheGroup() {
         // Claude Code reports a state and nothing else: its group already says Done, Failed or Needs you.
         assertEquals(null, agentDetail(meta(status("done")), "Fix login"))

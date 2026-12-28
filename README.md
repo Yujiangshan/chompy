@@ -48,8 +48,10 @@ the certificate:
 1. On the Mac, run `rex server tailscale pair` to show a pairing code.
 2. In Chompy's welcome, tap **Scan a pairing code** and point the camera at it. Or type the address
    from Rex's Server settings, such as `mac-rex.tail1234.ts.net`.
-3. Tap **Connect**. The app checks it can reach the server before adding it. If it uses a tailnet
-   address, Tailscale has to be running on the phone too.
+3. Tap **Connect**. The app checks it can reach the server before adding it. For a
+   tailnet address, sign in to Tailscale when Chompy asks, with the Mac's account. It's built in, so
+   there is nothing to install and it leaves a VPN alone. On Android 8 and 9, or if you prefer it,
+   use the Tailscale app.
 
 More Macs go in the same way from Hosts (**+**, then **Scan pairing code** or an address).
 
@@ -268,6 +270,8 @@ app uses it:
 - A long press on the app's icon offers the last four panes you opened.
 - Pairing scans the code from `rex server tailscale pair`, in the welcome or when adding a host,
   and checks Tailscale is up before trying a tailnet address.
+- Tailscale is built in, from Android 10: sign in once in the browser and Chompy is a device of its
+  own on your tailnet, with no Tailscale app and no VPN. Sign out in Settings, under Connection.
 - While an agent works, the screen stays on until ten minutes after your last touch, then sleeps
   as the phone would (Settings › Terminal).
 - TalkBack reads each card's and tab's state, such as "Needs you, waiting for permission, 4
@@ -342,8 +346,10 @@ scripts/bench-engine.sh                                                       # 
 
 ## Building
 
-You need JDK 21 and the Android SDK (API 36, NDK 30). The native library is checked in, so Zig is
-only needed to rebuild it (`scripts/build-libghostty.sh`).
+You need JDK 21 and the Android SDK (API 36, NDK 30). The native libraries are checked in, so
+Zig is only needed to rebuild the terminal's (`scripts/build-libghostty.sh`), and Go to rebuild the
+Tailscale node's (`scripts/build-tailnet.sh`): [`tailnet/`](tailnet), a thin layer over Tailscale's own
+library, tsnet. Update it now and then for Tailscale's fixes.
 
 ```sh
 ./gradlew :app:assembleDebug

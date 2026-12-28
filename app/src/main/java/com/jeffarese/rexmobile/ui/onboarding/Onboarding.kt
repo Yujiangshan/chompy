@@ -162,15 +162,28 @@ fun classify(reason: String?): Problem {
         "expected http 101" in r || "unexpected protocol" in r -> Problem.NOT_REX
         listOf("ssl", "certificate", "trust anchor", "chain validation", "handshake", "not verified")
             .any { it in r } -> Problem.NOT_SECURE
-        listOf("failed to connect", "refused", "timed out", "timeout", "unreachable", "no route to host", "abandoned")
+        // "SOCKS server general failure" is the app's own Tailscale node saying it couldn't reach the machine.
+        listOf("socks", "failed to connect", "refused", "timed out", "timeout", "unreachable", "no route to host", "abandoned")
             .any { it in r } -> Problem.NO_ANSWER
         else -> Problem.OTHER
     }
 }
 
-/** What to tell the user, in terms of what they can change on the phone or the Mac. */
-fun hint(problem: Problem, url: String, reason: String?): String {
+/**
+ * What to tell the user, in terms of what they can change on the phone or the Mac. [ownTailnet] when tailnet addresses
+ * go through the app's own node, which is then connected, so there is no app on the phone to check.
+ */
+fun hint(problem: Problem, url: String, reason: String?, ownTailnet: Boolean = false): String {
     val host = url.substringAfter("://").substringBefore(':')
+    if (ownTailnet) when {
+        // The node knows machines by their whole names only.
+        problem == Problem.NOT_FOUND && '.' !in host -> return "Use the full address, ending in .ts.net."
+        problem == Problem.NO_ANSWER && isTailnetAddress(url) ->
+            return "$host didn't answer. Check the address, that your Mac is awake, and that Rex is serving over Tailscale " +
+                "with the account you signed in to here."
+        problem == Problem.TURNED_AWAY -> return "Rex turned this phone away. Sign in to Tailscale in Chompy's Settings with the Mac's account, " +
+            "or on the Mac turn off Limit access to your Tailscale account in Rex's Server settings."
+    }
     return when (problem) {
         Problem.NOT_FOUND -> "Can't find $host. Check the address, and that Tailscale is connected on this phone."
         Problem.NO_ANSWER -> "$host didn't answer. Check that Tailscale is connected on this phone, and that Rex on your Mac is serving over Tailscale."

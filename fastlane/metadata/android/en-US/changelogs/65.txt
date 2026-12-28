@@ -1,0 +1,5 @@
+Tailscale is built in, on Android 10 and later. Sign in once in the browser and Chompy reaches your Macs with no Tailscale app and no VPN. Find it in the welcome, in Hosts or in Settings, under Connection. The Tailscale app still works too.
+
+• Working agents on Home stay put instead of trading places.
+• Long sessions scroll faster.
+• Opening the keyboard no longer resizes the terminal or makes it jump.

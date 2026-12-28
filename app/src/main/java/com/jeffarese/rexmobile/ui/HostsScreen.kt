@@ -59,6 +59,8 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostStore
+import com.jeffarese.rexmobile.model.TailnetState
+import com.jeffarese.rexmobile.ui.onboarding.Tailscale
 import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.rex.RemoteHost
 import com.jeffarese.rexmobile.ui.onboarding.AddressCheck
@@ -80,6 +82,8 @@ fun HostsScreen(model: AppModel, onBack: () -> Unit) {
     var importMessage by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val tailnetState by model.tailnet.state.collectAsState()
+    val tailscaleApp = rememberTailscaleApp()
 
     Column(Modifier.fillMaxSize().background(Rex.bg).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -88,7 +92,8 @@ fun HostsScreen(model: AppModel, onBack: () -> Unit) {
             IconButton(onClick = { adding = true }) { Icon(Icons.Outlined.Add, "Add host", tint = Rex.text) }
         }
         LazyColumn(contentPadding = readableListPadding(), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.navigationBarsPadding()) {
-            item {
+            // Named, so a row that comes or goes doesn't take another's place.
+            item("hosts") {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
                     if (hosts.isEmpty()) {
                         Text("No hosts yet.", color = Rex.textDim, modifier = Modifier.padding(16.dp))
@@ -113,7 +118,7 @@ fun HostsScreen(model: AppModel, onBack: () -> Unit) {
                 }
             }
             // Importing asks the hosts already here, so with none there is no one to ask.
-            if (hosts.isNotEmpty()) item {
+            if (hosts.isNotEmpty()) item("import") {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(enabled = !importing) {
                         importing = true
@@ -141,10 +146,19 @@ fun HostsScreen(model: AppModel, onBack: () -> Unit) {
                     }
                 }
             }
-            item {
+            if (tailnetState !is TailnetState.On && tailscaleApp != Tailscale.ON) item("tailscale") {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("Connect this phone to Tailscale", color = Rex.text, fontWeight = FontWeight.Medium)
+                    TailscaleSignIn(model.tailnet, tailscaleApp)
+                }
+            }
+            item("about") {
                 Text(
                     "Each host is a Rex server serving over Tailscale (rex server tailscale on). This phone must be on the same " +
-                        "tailnet, signed in as the same Tailscale user unless the server allows other members.",
+                        "tailnet, signed in to Tailscale here or in its app as the same user, unless the server allows other members.",
                     color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }

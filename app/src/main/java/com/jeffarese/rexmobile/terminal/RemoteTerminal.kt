@@ -1004,8 +1004,8 @@ class RemoteTerminal(
         wheelColumn = column
         wheelRow = row
         wheelPacer.claude = _screenInfo.value.claudeMode != null
-        // A screen or so of lines can wait to be sent; beyond that the finger is far ahead anyway.
-        wheelPacer.add(lines, max(20, session.emulator?.mRows ?: 24))
+        // As many lines can wait to be sent as one fling scrolls; beyond that the finger is far ahead anyway.
+        wheelPacer.add(lines, TerminalView.MAX_FLING_WHEEL_SCREENS * max(20, session.emulator?.mRows ?: 24))
         if (wheelLoop?.isActive != true) wheelLoop = scope.launch { pumpWheel() }
     }
 

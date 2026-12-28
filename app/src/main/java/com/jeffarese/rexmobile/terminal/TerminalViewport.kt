@@ -14,6 +14,8 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.jeffarese.rexmobile.terminal.emulator.Keys
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
 import com.jeffarese.rexmobile.terminal.view.TerminalView
@@ -62,6 +64,21 @@ class TerminalViewport(context: Context, typeface: Typeface) : FrameLayout(conte
             field = v
             relayout()
         }
+
+    /**
+     * Whether a keyboard is on screen, or still on its way off. In phone mode the remote terminal keeps the size it
+     * had without one (see [TerminalView.setSizingHeight]).
+     */
+    var keyboardShown = false
+        set(value) {
+            if (field == value) return
+            field = value
+            // After the layout that comes with it, so the height taken is the one the view settles at.
+            post { relayout() }
+        }
+    /** This view's size when no keyboard was last on screen. */
+    private var openWidth = 0
+    private var openHeight = 0
 
     var onPhoneTextSizeChanged: (Int) -> Unit = {}
     var onTap: () -> Unit = {}
@@ -255,10 +272,12 @@ class TerminalViewport(context: Context, typeface: Typeface) : FrameLayout(conte
         if (width == 0 || height == 0) return setText(phoneTextSize)
         when (mode) {
             Mode.PHONE -> {
+                keepHeightUnderKeyboard()
                 setText(phoneTextSize)
                 setTerminalSize(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
             Mode.MIRROR -> {
+                terminalView.setSizingHeight(0)
                 val size = remoteSize
                 if (size == null) {
                     setText(phoneTextSize)
@@ -273,6 +292,20 @@ class TerminalViewport(context: Context, typeface: Typeface) : FrameLayout(conte
             }
         }
         applyTransform()
+    }
+
+    private fun keepHeightUnderKeyboard() {
+        // The window's insets know of a keyboard before its first frame, and [keyboardShown] until after its last.
+        val keyboard = keyboardShown || ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (!keyboard) {
+            openWidth = width
+            openHeight = height
+        } else if (openWidth != width) {
+            // Turned on its side meanwhile: the old height means nothing.
+            openWidth = 0
+            openHeight = 0
+        }
+        terminalView.setSizingHeight(openHeight)
     }
 
     private fun setText(px: Int) {

@@ -96,6 +96,16 @@ public final class TerminalRow {
         return true;
     }
 
+    /** Whether anything of this row can be seen: text, or a background of its own. */
+    public boolean showsSomething() {
+        if (!isBlank()) return true;
+        for (int column = 0; column < mColumns; column++) {
+            if (TextStyle.decodeBackColor(mStyle[column]) != TextStyle.COLOR_INDEX_BACKGROUND
+                || (TextStyle.decodeEffect(mStyle[column]) & TextStyle.CHARACTER_ATTRIBUTE_INVERSE) != 0) return true;
+        }
+        return false;
+    }
+
     public final long getStyle(int column) {
         return mStyle[column];
     }

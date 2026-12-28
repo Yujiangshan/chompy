@@ -20,10 +20,13 @@ import kotlin.math.sign
  * with an extra event first when the direction changes, which keeps that wheel mode off.
  *
  * Other programs get one event per line, paced the same way.
+ *
+ * Each batch waits for the last one's answer, so on a slow link its size decides how fast a fling goes:
+ * 16 events scroll 45 lines of Claude Code at a time, and 16 of another program.
  */
 class WheelPacer(
     private val intervalMs: Long = 50,
-    private val maxEvents: Int = 8,
+    private val maxEvents: Int = 16,
 ) {
     /** Whether the program is Claude Code, which speeds up and turns as described above. */
     var claude = true

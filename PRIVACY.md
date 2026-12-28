@@ -1,6 +1,6 @@
 # Chompy's privacy policy
 
-Last updated: 3 December 2026
+Last updated: 28 December 2026
 
 Chompy is an Android client for Rex servers you run yourself. It has no servers, accounts, analytics,
 ads or crash reporting of its own. Its developer receives nothing from the app.
@@ -11,6 +11,14 @@ ads or crash reporting of its own. Its developer receives nothing from the app.
   pairing code. What you see and type in a terminal, the photos and files you attach to one, the
   files you open from its machine in the file browser, and your agents' status, go between your
   phone and your server, and nowhere else. Files you open are only shown, never saved on the phone.
+- **Tailscale, if you sign in to it in Chompy.** Chompy then joins your tailnet as a device of its own.
+  You sign in on Tailscale's page, in your browser, and Chompy never sees your password. Tailscale's
+  servers get what they get from any device on a tailnet: its name (`chompy-` and the phone's model),
+  that it runs Android, its public keys, and the network addresses it can be reached at. What goes
+  between your phone and your server is encrypted from one to the other. When they can't connect
+  directly it passes through Tailscale's relays, which can't read it. Chompy sends Tailscale no logs.
+  See [Tailscale's privacy policy](https://tailscale.com/privacy-policy). If you use the Tailscale app
+  or another network instead, Chompy never contacts Tailscale.
 - **Google's code scanner, if you scan a pairing code.** The scanner is part of Google Play services.
   It reads the code on the phone, and Google keeps neither the image nor what it read. Like every ML
   Kit feature, it sends Google diagnostics: the phone's model and Android version, the app's name and
@@ -28,8 +36,11 @@ Notifications are made on the phone, from what your servers report. No push serv
 
 The hosts you added, your settings, which finished results you've already seen, a log of how the app
 reconnected after it was away, and the last crash report, which Settings shows you and nothing sends.
-They stay in the app's private storage, aren't included in Android's backups, and go when you
-uninstall Chompy.
+If you sign in to Tailscale in Chompy, also the keys that make it a device on your tailnet, which
+signing out deletes. All of it stays in the app's private storage, isn't included in Android's backups, and goes when
+you uninstall Chompy. Signing out also ends the phone's access to your tailnet, though
+Tailscale may go on listing it until you remove it in its admin console. Uninstalling alone doesn't end it, so
+remove the phone there if you didn't sign out first.
 
 ## Permissions
 

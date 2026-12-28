@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -452,6 +453,12 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
     DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
     // While typing, the tabs give their room to the terminal.
     val imeVisible = WindowInsets.isImeVisible
+    // The terminal keeps its size under the keyboard, until the last of it has slid away.
+    val ime = WindowInsets.ime
+    val imeDensity = LocalDensity.current
+    val imeOnScreen by remember(ime, imeDensity) { derivedStateOf { ime.getBottom(imeDensity) > 0 } }
+    val keyboardShown = imeVisible || imeOnScreen
+    SideEffect { viewport.keyboardShown = keyboardShown }
     // In landscape the header, tabs and panes would leave the terminal a few rows: the header folds
     // there whatever the setting says, and a tap unfolds it for a while without changing the setting.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE

@@ -100,7 +100,11 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.model.Notifier
 import com.jeffarese.rexmobile.model.Settings
+import com.jeffarese.rexmobile.model.Tailnet
+import com.jeffarese.rexmobile.model.TailnetState
 import com.jeffarese.rexmobile.model.UpdateState
+import com.jeffarese.rexmobile.ui.onboarding.Tailscale
+import androidx.compose.material3.AlertDialog
 import com.jeffarese.rexmobile.model.Updater
 import android.text.format.DateUtils
 import androidx.compose.material3.CircularProgressIndicator
@@ -122,7 +126,7 @@ private val ALERT_CHANNELS = listOf(
     Notifier.CHANNEL_PROGRAMS to "Program notifications",
 )
 
-private enum class Page { LICENSES, CRASH, RETURNS, KEYS, STRIP, THEMES }
+private enum class Page { LICENSES, CRASH, RETURNS, KEYS, STRIP, THEMES, TAILSCALE }
 
 private const val PRIVACY_POLICY = "https://github.com/jeffarese/chompy/blob/main/PRIVACY.md"
 
@@ -175,6 +179,10 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
             ThemesPage(model, onBack = { page = null })
             return
         }
+        Page.TAILSCALE -> {
+            TailscalePage(model.tailnet, onBack = { page = null })
+            return
+        }
         Page.STRIP -> {
             val items by settings.stripItems.flow.collectAsState()
             ArrangePage(
@@ -206,6 +214,8 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
     val vibrate by settings.alertVibrate.flow.collectAsState()
     val stayConnected by settings.stayConnectedSeconds.flow.collectAsState()
     val watching by settings.watchInBackground.flow.collectAsState()
+    val tailnetState by model.tailnet.state.collectAsState()
+    val tailscaleApp = rememberTailscaleApp()
     // Read again on each return, as from Android's settings, where the user may have just changed them.
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
@@ -418,6 +428,21 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
             item { SectionTitle("Connection") }
             item {
                 Card {
+                    SettingRow(
+                        "Tailscale",
+                        when (tailnetState) {
+                            is TailnetState.On -> "Built into Chompy, connected"
+                            TailnetState.Starting -> "Built into Chompy, connecting…"
+                            is TailnetState.SignIn -> "Sign in to finish connecting"
+                            TailnetState.NeedsApproval -> "Waiting for your tailnet's admin to approve this phone"
+                            is TailnetState.Failed -> "Couldn't connect"
+                            TailnetState.Off -> if (tailscaleApp == Tailscale.ON) "Through the Tailscale app"
+                            else if (model.tailnet.supported) "Sign in to reach your Macs without the Tailscale app"
+                            else "Through the Tailscale app, which is off"
+                        },
+                        onClick = { page = Page.TAILSCALE },
+                    ) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
+                    Divider()
                     ChoiceRow(
                         "Stay connected after leaving", stayConnected,
                         (Settings.STAY_CONNECTED_CHOICES + stayConnected).distinct().sorted(),
@@ -767,6 +792,37 @@ private fun SubPage(title: String, onBack: () -> Unit, content: @Composable Colu
     }
 }
 
+/** How this phone reaches the tailnet: Chompy's own place on it, which this signs in to and out of, or the Tailscale app. */
+@Composable
+private fun TailscalePage(tailnet: Tailnet, onBack: () -> Unit) {
+    val state by tailnet.state.collectAsState()
+    val signingIn by tailnet.signingIn.collectAsState()
+    var leaving by remember { mutableStateOf(false) }
+    SubPage("Tailscale", onBack) {
+        LazyColumn(contentPadding = readableListPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { Card { Box(Modifier.padding(16.dp)) { TailscaleSignIn(tailnet, rememberTailscaleApp()) } } }
+            // Not Off, nor a first sign-in, which its own Cancel gives up.
+            if (state != TailnetState.Off && (tailnet.joined || !signingIn)) item {
+                Card { SettingRow("Sign out", "Ends this phone's access to your tailnet", onClick = { leaving = true }) }
+            }
+            if (tailnet.supported) item {
+                Text(
+                    "Signed in here, Chompy is a device of its own on your tailnet. Only Chompy uses it: the phone's other apps, " +
+                        "and any VPN, are left as they are. Your password stays between you and Tailscale's sign-in page.",
+                    color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+    }
+    if (leaving) AlertDialog(
+        onDismissRequest = { leaving = false },
+        title = { Text("Sign out of Tailscale?") },
+        text = { Text("Chompy can't reach your Macs until you sign in again, or connect the Tailscale app. Your hosts stay listed.") },
+        confirmButton = { TextButton(onClick = { leaving = false; tailnet.signOut() }) { Text("Sign out", color = Rex.error) } },
+        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancel") } },
+    )
+}
+
 /**
  * The app's themes, dark then light, each with a swatch of its colors. Choosing one wears it at once,
  * and a light one chosen while the app is dark (or a dark one while light) makes it so.
@@ -857,6 +913,7 @@ private val NOTICES = listOf(
     "AndroidX, Jetpack Compose and Material icons" to "Apache License 2.0.",
     "Program logos in tabs" to "Simple Icons and Iconify's logos (CC0), Lobe Icons (MIT), Lucide (ISC), and some projects' own logos under their licenses, below. Each logo belongs to its owner.",
     "Jujutsu's logo" to "Copyright 2025 J. Jennings, SVG by Lucas Garron. CC BY 4.0.",
+    "Tailscale, through its library tsnet" to "BSD 3-Clause License, with what it is built from, below. Tailscale is a trademark of Tailscale Inc., which has no part in Chompy.",
     "Chompy" to "Its style borrows from the Android robot, reproduced or modified from work created and shared by Google and used according to the Creative Commons 3.0 Attribution License.",
 )
 
@@ -864,9 +921,10 @@ private val NOTICES = listOf(
 private fun LicensesPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val texts = remember {
-        listOf("licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt").mapNotNull { name ->
-            runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()?.let(::reflow)
-        }
+        listOf("licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt", "licenses/TAILNET-LICENSES.txt").mapNotNull { name ->
+            runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()
+        // Tailscale's is the licenses of everything in it, a rule between each: a row each, to draw only what shows.
+        }.flatMap { it.split(Regex("\n={40,}\n")) }.map(::reflow)
     }
     SubPage("Open-source licenses", onBack) {
         LazyColumn(contentPadding = readableListPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
