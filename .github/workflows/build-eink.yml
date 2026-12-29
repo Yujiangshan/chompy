@@ -34,20 +34,21 @@ jobs:
           ls -lh app/src/main/res/font/lxgw_wenkai_mono_medium.ttf
 
       - name: Configure persistent E-Ink signing keystore
-        if: ${{ secrets.EINK_KEYSTORE_B64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.EINK_KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.EINK_KEYSTORE_PASS }}
           KEY_ALIAS: ${{ secrets.EINK_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.EINK_KEY_PASS }}
         run: |
-          printf '%s' "$KEYSTORE_B64" | base64 -d > release-eink.p12
-          cat > keystore.properties <<EOF
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > release-eink.p12
+            cat > keystore.properties <<EOF
           storeFile=release-eink.p12
           storePassword=$KEYSTORE_PASS
           keyAlias=$KEY_ALIAS
           keyPassword=$KEY_PASS
           EOF
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
