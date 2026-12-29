@@ -1,0 +1,4 @@
+• Fixed a crash when the terminal gets wider and shorter, such as during rotation.
+• Fixed a crash when a Back gesture overlaps a screen change.
+• If Android blocks background monitoring from starting, the app retries when you return.
+• Improved spacing around display cutouts, system bars and the keyboard.
