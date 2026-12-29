@@ -90,15 +90,23 @@ private val previewHttp by lazy {
         .build()
 }
 
-/** Rewrite localhost/127.0.0.1 preview links to the active Rex server IP (LAN or EasyTier). */
+private const val STUDIO_LAN_MEDIA_HOST = "192.168.50.67"
+
+/** Rewrite localhost/127.0.0.1 preview links to the LAN/EasyTier host (never Tailscale for :18790). */
 internal fun rewriteLocalPreviewUrl(url: String, hostUrl: String?): String {
     val m = LOCALHOST_URL.matchEntire(url) ?: return url
+    val port = m.groupValues[3]
     val remoteHost = hostUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }?.takeIf {
         it.isNotBlank() && !it.equals("localhost", ignoreCase = true) && it != "127.0.0.1"
-    } ?: return url
-    val formattedHost = if (':' in remoteHost && !remoteHost.startsWith('[')) "[$remoteHost]" else remoteHost
+    }
+    val targetHost = if (port == ":18790") {
+        if (remoteHost != null && (remoteHost.startsWith("192.168.") || remoteHost.startsWith("10."))) remoteHost
+        else STUDIO_LAN_MEDIA_HOST
+    } else {
+        remoteHost ?: return url
+    }
+    val formattedHost = if (':' in targetHost && !targetHost.startsWith('[')) "[$targetHost]" else targetHost
     val scheme = m.groupValues[1]
-    val port = m.groupValues[3]
     val path = m.groupValues[4]
     return "$scheme$formattedHost$port$path"
 }
