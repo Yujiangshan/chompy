@@ -1,0 +1,73 @@
+name: Build Chompy E-Ink APK
+
+on:
+  push:
+    branches: [ eink ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Download and embed Sarasa Fixed TC fonts (SemiBold + Bold)
+        run: |
+          command -v 7z >/dev/null || (sudo apt-get update && sudo apt-get install -y p7zip-full)
+          mkdir -p /tmp/sarasa
+          curl -fSL -o /tmp/sarasa/sarasa.7z \
+            "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaFixedTC-TTF-Unhinted-1.0.44.7z"
+          7z e -y -o/tmp/sarasa /tmp/sarasa/sarasa.7z SarasaFixedTC-SemiBold.ttf SarasaFixedTC-Bold.ttf
+          cp /tmp/sarasa/SarasaFixedTC-SemiBold.ttf app/src/main/res/font/sarasa_fixed_tc_semibold.ttf
+          cp /tmp/sarasa/SarasaFixedTC-Bold.ttf app/src/main/res/font/sarasa_fixed_tc_bold.ttf
+          ls -lh app/src/main/res/font/sarasa_fixed_tc_*.ttf
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Prepare APK output
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/chompy-eink-0.5.20-sarasa-tc.apk
+          ls -lh dist/chompy-eink-0.5.20-sarasa-tc.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chompy-eink-apk
+          path: dist/chompy-eink-0.5.20-sarasa-tc.apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="eink-v0.5.20"
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          git push origin ":refs/tags/$TAG" 2>/dev/null || true
+          gh release create "$TAG" dist/chompy-eink-0.5.20-sarasa-tc.apk \
+            --target eink \
+            --title "Chompy E-Ink v0.5.20 (Sarasa Fixed TC + Pure B&W)" \
+            --notes "E-Ink edition of Chompy (coexists as Chompy E-Ink):
+          - Pure black-on-white E-Ink Pure theme (#FFFFFF / #000000, 21:1 contrast) set as default
+          - Embedded Sarasa Fixed TC SemiBold + Bold (strict 1:2 CJK/ASCII monospace, crisp thick strokes on E-Ink)
+          - Automatic high-contrast guard for 24-bit TrueColor & dim text on white E-Ink background
+          - Includes upstream CJK shape fix (#13) and QR ProGuard fix"

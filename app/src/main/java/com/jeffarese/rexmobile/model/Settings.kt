@@ -65,7 +65,7 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
 
     /** Dark, light, or as the phone is: which of [themeDark] and [themeLight] the app wears. */
     val appearance = Setting(
-        prefs.getString(APPEARANCE, null)?.let { s -> Appearance.entries.firstOrNull { it.name == s } } ?: Appearance.DARK,
+        prefs.getString(APPEARANCE, null)?.let { s -> Appearance.entries.firstOrNull { it.name == s } } ?: Appearance.LIGHT,
     ) { prefs.edit().putString(APPEARANCE, it.name).apply() }
 
     /** The theme while dark, by its Rex id, or [Themes.DEFAULT] for the app's own look. */

@@ -323,7 +323,20 @@ public final class TerminalRenderer {
         }
 
         if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
-            if (dim) {
+            final boolean einkMode = palette[TextStyle.COLOR_INDEX_BACKGROUND] == 0xFFFFFFFF;
+            if (einkMode) {
+                final int bgLuma = luma(backColor);
+                final int fgLuma = luma(foreColor);
+                if (bgLuma >= 140) {
+                    if (dim) {
+                        foreColor = 0xFF2B2B2B;
+                    } else if (fgLuma > 36) {
+                        foreColor = 0xFF000000;
+                    }
+                } else if (fgLuma < 210) {
+                    foreColor = 0xFFFFFFFF;
+                }
+            } else if (dim) {
                 int red = (0xFF & (foreColor >> 16));
                 int green = (0xFF & (foreColor >> 8));
                 int blue = (0xFF & foreColor);
@@ -353,6 +366,13 @@ public final class TerminalRenderer {
         }
 
         if (savedMatrix) canvas.restore();
+    }
+
+    private static int luma(int color) {
+        final int r = 0xFF & (color >> 16);
+        final int g = 0xFF & (color >> 8);
+        final int b = 0xFF & color;
+        return (299 * r + 587 * g + 114 * b) / 1000;
     }
 
     /** The underline styles a font doesn't draw, below the baseline, and an overline at the top of the row. */
