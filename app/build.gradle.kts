@@ -21,7 +21,7 @@ val namedHosts: String? = findProperty("rex.defaultHosts") as String?
 val defaultHosts: String = namedHosts ?: localProps.getProperty("rex.defaultHosts", "")
 
 // Where release builds find their updates: the GitHub releases of rex.updateRepo, a public repository.
-val updateRepo: String = localProps.getProperty("rex.updateRepo", "jeffarese/chompy")
+val updateRepo: String = localProps.getProperty("rex.updateRepo", "Yujiangshan/chompy")
 
 // Release signing comes from keystore.properties (also untracked); without it, release builds use
 // the debug key so a sideloadable APK can still be produced. The play build is signed with the upload
@@ -39,8 +39,8 @@ android {
         applicationId = "com.jeffarese.chompy.eink"
         minSdk = 26
         targetSdk = 36
-        versionCode = 70
-        versionName = "0.5.20-eink2"
+        versionCode = 71
+        versionName = "0.5.20.3"
         buildConfigField("String", "DEFAULT_HOSTS", "\"${defaultHosts.replace("\"", "")}\"")
         // Only release builds update themselves: others are signed with another key, so couldn't.
         buildConfigField("String", "UPDATE_REPO", "\"\"")

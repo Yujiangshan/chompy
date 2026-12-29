@@ -266,6 +266,7 @@ private fun ActiveTerminal(
     var menu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var menuLinks by remember { mutableStateOf(emptyList<String>()) }
+    var menuMediaPaths by remember { mutableStateOf(emptyList<String>()) }
     var linksDialog by remember { mutableStateOf<List<String>?>(null) }
     var commandsSheet by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -550,6 +551,7 @@ private fun ActiveTerminal(
                 Box {
                     DiscButton(Icons.Outlined.MoreVert, "More") {
                         menuLinks = terminal?.let(::screenLinks).orEmpty()
+                        menuMediaPaths = terminal?.let(::screenMediaPaths).orEmpty()
                         menu = true
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -573,7 +575,7 @@ private fun ActiveTerminal(
                             onClick = { menu = false; settings.phoneMode.value = !phoneMode },
                         )
                         if (!phoneMode) DropdownMenuItem(text = { Text("Reset zoom") }, onClick = { menu = false; viewport.resetZoom() })
-                        if (menuLinks.isNotEmpty()) DropdownMenuItem(text = { Text("Open link…") }, onClick = {
+                        if (menuLinks.isNotEmpty() || menuMediaPaths.isNotEmpty()) DropdownMenuItem(text = { Text("預覽媒體 / 連結…") }, onClick = {
                             menu = false
                             linksDialog = menuLinks
                         })
@@ -840,7 +842,16 @@ private fun ActiveTerminal(
             onDismiss = { output = null },
         )
     }
-    linksDialog?.let { links -> LinksDialog(links, context, onDismiss = { linksDialog = null }) }
+    linksDialog?.let { links ->
+        EinkLinksAndMediaDialog(
+            links = links,
+            mediaPaths = menuMediaPaths,
+            hostUrl = conn.config.url,
+            remoteFiles = remoteFiles,
+            context = context,
+            onDismiss = { linksDialog = null },
+        )
+    }
     if (commandsSheet && info.value.detectedCommands.isNotEmpty()) {
         DetectedCommandsSheet(
             commands = info.value.detectedCommands,
