@@ -117,7 +117,7 @@ class Updater(
         val last = prefs.getString(LAST_RUN, null)
         when {
             saved == null -> Unit
-            compareVersions(saved.version, currentVersion) > 0 ->
+            enabled && compareVersions(saved.version, currentVersion) > 0 ->
                 // Downloaded before the app last closed: ready again without the network.
                 fileFor(saved).takeIf { it.exists() }?.let { _state.value = UpdateState.Ready(saved, it) }
             compareVersions(saved.version, currentVersion) == 0 && last != null && compareVersions(last, currentVersion) < 0 ->
@@ -245,8 +245,15 @@ class Updater(
         }
     }
 
-    /** Whether Android lets Chompy install apps. Without it, [permissionIntent] asks. */
-    fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
+    /**
+     * Play can show notes saved before switching builds, but omits REQUEST_INSTALL_PACKAGES.
+     * Even a query can throw when Android denies this app access to the installer.
+     */
+    fun canInstall(): Boolean = enabled && try {
+        context.packageManager.canRequestPackageInstalls()
+    } catch (_: SecurityException) {
+        false
+    }
 
     /** Android's page for letting Chompy install apps. [install] runs on coming back once it is allowed. */
     fun permissionIntent(): Intent {

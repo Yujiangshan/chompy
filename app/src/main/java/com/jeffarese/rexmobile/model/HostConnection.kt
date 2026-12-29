@@ -60,6 +60,12 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 
+internal val SHELLS = setOf(
+    "zsh", "bash", "fish", "sh", "ash", "nu", "nushell", "dash", "ksh", "tcsh", "login", "pwsh", "powershell", "elvish", "xonsh", "cmd",
+)
+
+internal val CODEX_PROGRAMS = setOf("codex", "codex-cli")
+
 enum class ConnStatus { IDLE, CONNECTING, ONLINE, OFFLINE }
 
 /** What the app knows about one terminal block beyond the session view. */
@@ -76,6 +82,16 @@ data class BlockMeta(
     val notification: String? = null,
     val turn: Long? = null,
 ) {
+    /** Identify the foreground program consistently for input handling and its icon. */
+    internal val programName: String
+        get() {
+            app?.takeIf { it.isNotBlank() }?.let { return it.lowercase() }
+            val proc = process?.lowercase().orEmpty()
+            // Shims often reveal the program in argv0. Shells can put arbitrary text there.
+            val executable = argv0?.substringAfterLast('/')?.removePrefix("-")?.lowercase()
+            return if (!executable.isNullOrBlank() && proc !in SHELLS) executable else proc
+        }
+
     val hasAgentTurn: Boolean get() = turn?.let { it > 0 } ?: (status != null)
 
     /** The status that matters most: blocked, then error, working, done. */
@@ -388,6 +404,15 @@ class HostConnection(
                 val rev = p.long("revision") ?: return
                 val held = _state.value.views[sid]?.revision ?: -1
                 if (rev > held) fetchView(c, sid, rev)
+            }
+            "window_label_changed" -> {
+                val wid = p.str("window_id") ?: return
+                val label = p.str("label") ?: return
+                _state.update { st ->
+                    val view = st.views[sid] ?: return@update st
+                    val windows = view.windows?.map { if (it.windowId == wid) it.copy(label = label) else it }
+                    st.copy(views = st.views + (sid to view.copy(windows = windows)))
+                }
             }
             "session_label_changed" -> {
                 val label = p.str("label") ?: return

@@ -1,0 +1,6 @@
+• Tap a notification to open the right pane, even when Chompy is already open.
+• Closing a pane takes you back without getting stuck on a spinner.
+• Tabs show the names you give them in Rex.
+• Fullscreen Codex scrolls more smoothly on slow connections. Chompy can show how to scroll locally.
+• Fixed a crash when opening release notes on Android 17.
+• Japanese, Chinese and Korean characters keep their shape in the terminal.

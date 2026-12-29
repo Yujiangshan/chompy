@@ -43,7 +43,7 @@ class PaneShortcuts(private val context: Context) {
         // A tab opens on its pane that Home shows for it.
         val blockId = target.blockId ?: representativeBlock(win, state.blocks) ?: return
         val meta = state.blocks[blockId]
-        // As Home names it: the agent's task, the terminal's title, the program, or the tab.
+        // Use the same tab name as Home, including a label chosen in Rex.
         val title = windowTitle(win, meta)
         val session = (view.label ?: state.sessions.firstOrNull { it.sessionId == target.sessionId }?.label)
             ?.takeIf { it.isNotBlank() && it != title }

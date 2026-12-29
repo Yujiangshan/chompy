@@ -29,6 +29,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -84,6 +85,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -140,10 +142,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.CODEX_PROGRAMS
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.model.PaneId
+import com.jeffarese.rexmobile.model.Settings
 import com.jeffarese.rexmobile.rex.FileUpload
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.RemoteFiles
@@ -162,6 +167,7 @@ import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -174,9 +180,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
 private val NO_INFO = MutableStateFlow(ScreenInfo())
-private val NOT_LAGGED = MutableStateFlow(false)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch: (Target) -> Unit = {}) {
     val conn = model.connection(target.hostId)
@@ -185,7 +189,12 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
         return
     }
     val state by conn.state.collectAsState()
-    var requested by rememberSaveable(target, stateSaver = targetSaver) { mutableStateOf(target) }
+    val request = rememberSaveable(target, stateSaver = targetSaver) { mutableStateOf(target) }
+    var requested by request
+    // A view change can remove the pane before the close reply arrives. Keep the close
+    // alive across the pending screen, but cancel it when this visit ends.
+    val closeScope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf<String?>(null) }
     // Before the first connection a window-only request can show the normal offline
     // controls. There is no terminal to attach to and input remains disabled.
     val selected = requested.resolveIn(conn.id, state)
@@ -193,12 +202,57 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
     if (selected == null) {
         // No viewport, keyboard or composer belongs to this request until its own pane exists.
         key(conn, requested) {
-            PendingTerminal(conn.config.label, onBack) { conn.refreshSession(requested.sessionId) }
+            PendingTerminal(conn.config.label, onBack, closing = closing != null && closing == requested.blockId) {
+                conn.refreshSession(requested.sessionId)
+            }
         }
         return
     }
     // Pin the first real pane of a window-only response. Later desktop focus changes are unrelated.
     if (selected != requested) SideEffect { requested = selected }
+    val context = LocalContext.current
+    fun closePane() {
+        val blockId = selected.blockId ?: return
+        if (closing != null) return
+        val sid = selected.sessionId
+        closing = blockId
+        closeScope.launch(Dispatchers.Main.immediate) {
+            val result = runCatching { conn.closeBlock(sid, blockId) }
+            closing = null
+            result
+                .onSuccess {
+                    model.dropTerminal(PaneId(conn.id, blockId))
+                    // Don't leave a different tab the user selected during a slow close.
+                    if (requested.blockId == blockId) onBack()
+                }
+                .onFailure { e ->
+                    // Leaving cancels the visit. A server timeout still needs an explanation.
+                    if (e is CancellationException && e !is TimeoutCancellationException) return@launch
+                    val reason = failureReason(e, conn.state.value.status) ?: "the server didn't answer"
+                    Toast.makeText(context, "Couldn't close the pane: $reason", Toast.LENGTH_LONG).show()
+                }
+        }
+    }
+    ActiveTerminal(
+        model, conn, state, target, request, selected, onBack, onSwitch,
+        onClose = if (closing == null && selected.blockId != null) ::closePane else null,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActiveTerminal(
+    model: AppModel,
+    conn: HostConnection,
+    state: HostState,
+    target: Target,
+    request: MutableState<Target>,
+    selected: Target,
+    onBack: () -> Unit,
+    onSwitch: (Target) -> Unit,
+    onClose: (() -> Unit)?,
+) {
+    var requested by request
     val sid = selected.sessionId
     val view = state.views[sid]
     val windows = view?.windows.orEmpty()
@@ -236,7 +290,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
         }
     }
     var browsing by remember { mutableStateOf(false) }
-    var confirmClosePane by remember { mutableStateOf(false) }
+    var confirmClosePane by remember(blockId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // A new tab or split on its way, as the pill says it: one at a time, so a second tap doesn't make two.
     var opening by remember { mutableStateOf<String?>(null) }
@@ -296,25 +350,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
     // The pane's machine's files, for the file browser; its connection opens on first use.
     val remoteFiles = remember(conn, sid, blockId) { blockId?.let { bid -> RemoteFiles(model.http, conn.config.url, sid, bid) } }
     DisposableEffect(remoteFiles) { onDispose { remoteFiles?.close() } }
-    DisposableEffect(terminal) {
-        if (terminal != null) {
-            viewport.attach(terminal.session)
-            terminal.view = viewport.terminalView
-            model.showPane(PaneId(conn.id, terminal.blockId))
-            conn.markSeen(terminal.blockId)
-        }
-        onDispose {
-            terminal?.let {
-                if (it.view === viewport.terminalView) it.view = null
-                it.setPhoneSized(false)
-            }
-            terminal?.let { model.hidePane(PaneId(conn.id, it.blockId)) }
-        }
-    }
-    LaunchedEffect(terminal, phoneMode) {
-        viewport.mode = if (phoneMode) TerminalViewport.Mode.PHONE else TerminalViewport.Mode.MIRROR
-        terminal?.setPhoneSized(phoneMode)
-    }
+    BindTerminal(model, conn, viewport, terminal, phoneMode)
     val remoteSize = terminal?.remoteSize?.collectAsState()?.value
     LaunchedEffect(remoteSize) { viewport.remoteSize = remoteSize }
     val streamState = terminal?.streamState?.collectAsState()?.value
@@ -408,11 +444,6 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
     val fullscreen by remember(info) { derivedStateOf { info.value.fullscreen } }
     // After "Chat in main session", Claude's input box holds the note, waiting for a question.
     val noteInBox by remember(info) { derivedStateOf { info.value.claudeInput?.startsWith(NOTE_FOR_CLAUDE) == true } }
-    // Waved away for this block, here or before the terminal was dropped from the cache or the app restarted.
-    val dismissedBlocks by settings.lagNoteDismissed.flow.collectAsState()
-    val lagNoteDismissed = blockId in dismissedBlocks
-    val scrollLagged by (terminal?.scrollLagged ?: NOT_LAGGED).collectAsState()
-    val lagNoteOn by settings.scrollLagNote.flow.collectAsState()
     val commandPillOn by settings.commandCopyPill.flow.collectAsState()
 
     // Once Claude's footer has shown, keep its strip: hiding it whenever the footer scrolls away
@@ -425,40 +456,20 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
     val paneSource = (conn.config.label) + " · " + paneTitle
     val status = meta?.status
     val program = programOf(meta)
-    val isCodex = program == "codex" || program == "codex-cli"
+    val isCodex = program in CODEX_PROGRAMS
     val isClaude = !isCodex && (program.startsWith("claude") || claudeFooter || footerSeen)
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
     val working = agentWorking(live, status?.state, interruptible)
-    val keepScreenOn by settings.keepScreenOn.flow.collectAsState()
     // A touch or a key restarts the time an agent's work keeps the screen on. Read only by the effect,
     // so a touch doesn't redraw the screen.
     val lastTouch = remember { MutableStateFlow(SystemClock.uptimeMillis()) }
     val touched = { lastTouch.value = SystemClock.uptimeMillis() }
     val directTyped = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     viewport.onTyped = { touched(); directTyped.tryEmit(Unit) }
-    LaunchedEffect(working, keepScreenOn) {
-        lastTouch.collectLatest { t ->
-            val left = keepScreenOnFor(keepScreenOn, working, SystemClock.uptimeMillis() - t)
-            viewport.keepScreenOn = left > 0
-            if (left in 1 until Long.MAX_VALUE) {
-                delay(left)
-                viewport.keepScreenOn = false
-            }
-        }
-    }
-    // Compose's haptics follow the setting app-wide; the terminal view's own (a long press to select) follow it here.
-    val haptics by settings.haptics.flow.collectAsState()
-    LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
-    DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
     // While typing, the tabs give their room to the terminal.
     val imeVisible = WindowInsets.isImeVisible
-    // The terminal keeps its size under the keyboard, until the last of it has slid away.
-    val ime = WindowInsets.ime
-    val imeDensity = LocalDensity.current
-    val imeOnScreen by remember(ime, imeDensity) { derivedStateOf { ime.getBottom(imeDensity) > 0 } }
-    val keyboardShown = imeVisible || imeOnScreen
-    SideEffect { viewport.keyboardShown = keyboardShown }
+    TerminalViewportEffects(viewport, settings, working, lastTouch, imeVisible)
     // In landscape the header, tabs and panes would leave the terminal a few rows: the header folds
     // there whatever the setting says, and a tap unfolds it for a while without changing the setting.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -480,19 +491,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
     val agentPane = Agent.from(program) != null || isCodex || isClaude || meta?.statuses?.isNotEmpty() == true
 
     Box(Modifier.fillMaxSize().onGloballyPositioned { placed[0] = it }) {
-        Column(
-            // Any touch on the screen counts, the terminal's included: seen on its way down, and left for what it lands on.
-            Modifier.pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touched()
-                }
-            }
-                .fillMaxSize().background(Rex.bg).statusBarsPadding()
-                // A cutout or a navigation bar at the side, as in landscape, keeps off the terminal's columns and the back button.
-                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
-                // Under the overview it is only a backdrop, which a screen reader shouldn't wander into.
-                .then(if (overview) Modifier.clearAndSetSemantics {} else Modifier),
-        ) {
+        TerminalColumn(overview, touched) {
             // Top bar, or the one line it folds to
             if (collapsed) {
                 val elsewhere = windows.filter { it.windowId != win?.windowId }.flatMap { it.blocks }.mapNotNull { state.blocks[it.blockId] }
@@ -610,7 +609,11 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
                             terminal?.reconnectNow()
                         })
                         HorizontalDivider(color = Rex.divider)
-                        DropdownMenuItem(text = { Text("Close pane", color = Rex.error) }, onClick = { menu = false; confirmClosePane = true })
+                        DropdownMenuItem(
+                            text = { Text("Close pane", color = Rex.error) },
+                            enabled = onClose != null,
+                            onClick = { menu = false; confirmClosePane = true },
+                        )
                     }
                 }
             }
@@ -676,13 +679,8 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
                     } else null,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
-                // Claude in fullscreen keeps no history here to scroll, so once scrolling it lags, say why.
-                if (terminal != null && overlay == null && live && !syncing && isClaude && fullscreen && scrollLagged && lagNoteOn && !lagNoteDismissed) {
-                    ScrollLagNote(
-                        onDismiss = { settings.dismissLagNote(terminal.blockId) },
-                        onNever = { settings.scrollLagNote.value = false },
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
+                if (terminal != null && overlay == null && live && !syncing && (isCodex || isClaude) && fullscreen) {
+                    ScrollLagAdvice(terminal, settings, isCodex, Modifier.align(Alignment.TopCenter))
                 }
                 val suggestedCommands by remember(info) { derivedStateOf { info.value.detectedCommands } }
                 val topCommand = suggestedCommands.firstOrNull()?.command
@@ -861,22 +859,92 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit, onSwitch
             confirmButton = {
                 TextButton(onClick = {
                     confirmClosePane = false
-                    scope.launch {
-                        // A pane that didn't close keeps its terminal, rather than a frozen one cut off from it.
-                        runCatching { conn.closeBlock(sid, blockId) }
-                            .onSuccess { model.dropTerminal(PaneId(conn.id, blockId)) }
-                            .onFailure { e ->
-                                // Gone from the screen meanwhile; a call that ran out of time is a failure to tell about.
-                                if (e is CancellationException && e !is TimeoutCancellationException) return@launch
-                                val reason = failureReason(e, conn.state.value.status) ?: "the server didn't answer"
-                                Toast.makeText(context, "Couldn't close the pane: $reason", Toast.LENGTH_LONG).show()
-                            }
-                    }
+                    onClose?.invoke()
                 }) { Text("Close", color = Rex.error) }
             },
             dismissButton = { TextButton(onClick = { confirmClosePane = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** The terminal surface behind the overview. A touch anywhere restarts the activity timer. */
+@Composable
+private fun TerminalColumn(overview: Boolean, touched: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        // Any touch on the screen counts, the terminal's included: seen on its way down, and left for what it lands on.
+        Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touched()
+            }
+        }
+            .fillMaxSize().background(Rex.bg).statusBarsPadding()
+            // A cutout or a navigation bar at the side, as in landscape, keeps off the terminal's columns and the back button.
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
+            // Under the overview it is only a backdrop, which a screen reader shouldn't wander into.
+            .then(if (overview) Modifier.clearAndSetSemantics {} else Modifier),
+        content = content,
+    )
+}
+
+@Composable
+private fun BindTerminal(
+    model: AppModel,
+    conn: HostConnection,
+    viewport: TerminalViewport,
+    terminal: RemoteTerminal?,
+    phoneMode: Boolean,
+) {
+    DisposableEffect(terminal) {
+        if (terminal != null) {
+            viewport.attach(terminal.session)
+            terminal.view = viewport.terminalView
+            model.showPane(PaneId(conn.id, terminal.blockId))
+            conn.markSeen(terminal.blockId)
+        }
+        onDispose {
+            terminal?.let {
+                if (it.view === viewport.terminalView) it.view = null
+                it.setPhoneSized(false)
+            }
+            terminal?.let { model.hidePane(PaneId(conn.id, it.blockId)) }
+        }
+    }
+    LaunchedEffect(terminal, phoneMode) {
+        viewport.mode = if (phoneMode) TerminalViewport.Mode.PHONE else TerminalViewport.Mode.MIRROR
+        terminal?.setPhoneSized(phoneMode)
+    }
+}
+
+/** View settings and activity timers live independently of tab navigation and remote output. */
+@Composable
+private fun TerminalViewportEffects(
+    viewport: TerminalViewport,
+    settings: Settings,
+    working: Boolean,
+    lastTouch: MutableStateFlow<Long>,
+    imeVisible: Boolean,
+) {
+    val keepScreenOn by settings.keepScreenOn.flow.collectAsState()
+    LaunchedEffect(working, keepScreenOn) {
+        lastTouch.collectLatest { t ->
+            val left = keepScreenOnFor(keepScreenOn, working, SystemClock.uptimeMillis() - t)
+            viewport.keepScreenOn = left > 0
+            if (left in 1 until Long.MAX_VALUE) {
+                delay(left)
+                viewport.keepScreenOn = false
+            }
+        }
+    }
+    // Apply the same haptics setting to the native terminal view, including selection by long press.
+    val haptics by settings.haptics.flow.collectAsState()
+    LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
+    DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
+    // The terminal keeps its size under the keyboard, until the last of it has slid away.
+    val ime = WindowInsets.ime
+    val imeDensity = LocalDensity.current
+    val imeOnScreen by remember(ime, imeDensity) { derivedStateOf { ime.getBottom(imeDensity) > 0 } }
+    val keyboardShown = imeVisible || imeOnScreen
+    SideEffect { viewport.keyboardShown = keyboardShown }
 }
 
 /** Input from the screen's controls goes to the terminal, which then shows its live screen again. */
@@ -986,10 +1054,11 @@ private val targetSaver = listSaver<Target, String>(
 )
 
 @Composable
-private fun PendingTerminal(host: String, onBack: () -> Unit, refresh: () -> Unit) {
+private fun PendingTerminal(host: String, onBack: () -> Unit, closing: Boolean, refresh: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var slow by remember(attempt) { mutableStateOf(false) }
-    LaunchedEffect(attempt) {
+    LaunchedEffect(attempt, closing) {
+        if (closing) return@LaunchedEffect
         // Usually the creation event follows the reply immediately. Request a fresh
         // directory once if it was missed. Retrying never creates another terminal.
         if (attempt == 0) delay(1_500)
@@ -1010,7 +1079,7 @@ private fun PendingTerminal(host: String, onBack: () -> Unit, refresh: () -> Uni
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = Rex.accent)
                 Spacer(Modifier.height(16.dp))
             }
-            Text(if (slow) "Terminal unavailable" else "Opening terminal…", color = Rex.text,
+            Text(if (closing) "Closing pane…" else if (slow) "Terminal unavailable" else "Opening terminal…", color = Rex.text,
                 fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(if (slow) "This terminal may have closed or moved." else host,
@@ -1600,12 +1669,28 @@ internal fun BottomOverlay(
     }
 }
 
-/**
- * Says why scrolling lags once it does with Claude Code in fullscreen: every scroll goes to Claude and waits for it
- * to redraw. Only says so: changing Claude's renderer is the user's call. [onNever] stops it everywhere.
- */
+/** Only explain remote scrolling once we have measured slow replies on this terminal. */
 @Composable
-internal fun ScrollLagNote(onDismiss: () -> Unit, onNever: () -> Unit, modifier: Modifier = Modifier) {
+private fun ScrollLagAdvice(terminal: RemoteTerminal, settings: Settings, isCodex: Boolean, modifier: Modifier) {
+    val lagged by terminal.scrollLagged.collectAsState()
+    if (!lagged) return
+    val enabled by settings.scrollLagNote.flow.collectAsState()
+    val dismissed by settings.lagNoteDismissed.flow.collectAsState()
+    val key = (if (isCodex) "codex:" else "claude:") + PaneId(terminal.host.id, terminal.blockId).tag
+    // Older builds stored just a block ID and only offered the Claude tip.
+    if (enabled && key !in dismissed && (isCodex || terminal.blockId !in dismissed)) {
+        ScrollLagNote(
+            isCodex = isCodex,
+            onDismiss = { settings.dismissLagNote(key) },
+            onNever = { settings.scrollLagNote.value = false },
+            modifier = modifier,
+        )
+    }
+}
+
+/** Explain the fullscreen round trip without sending commands or changing the remote program. */
+@Composable
+internal fun ScrollLagNote(onDismiss: () -> Unit, onNever: () -> Unit, modifier: Modifier = Modifier, isCodex: Boolean = false) {
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier.keepTapsOffTerminal().fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp).shadow(6.dp, shape).clip(shape)
@@ -1613,8 +1698,13 @@ internal fun ScrollLagNote(onDismiss: () -> Unit, onNever: () -> Unit, modifier:
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
-                "Scrolling lags because Claude is in fullscreen: every scroll waits for Claude to redraw over the network. " +
-                    "In Claude's classic mode, the conversation scrolls on the phone.",
+                if (isCodex) {
+                    "Fullscreen Codex redraws the chat on the host as you scroll. " +
+                        "For local scrolling, choose Scrollback in /tui and restart Codex."
+                } else {
+                    "Scrolling lags because Claude is in fullscreen and each scroll waits for a redraw over the network. " +
+                        "In Claude's classic mode, the conversation scrolls on the phone."
+                },
                 color = Rex.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(top = 12.dp),
             )
             IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Dismiss", tint = Rex.textDim) }

@@ -171,8 +171,18 @@ Measured on an emulator and against a live server ([full results](docs/perf/resu
 | Parsing plain ASCII, on the emulator | 124 MB/s |
 | 14,000 rows of 150-column history | 6.7 MB, compressed, outside the Java heap |
 
-Scrolling happens on the phone. History is local, so a drag needs no network and no repaint from
-the host.
+Chompy scrolls ordinary terminal history on the phone. A fullscreen program that captures the
+mouse keeps its own history and sends the phone only the rows it draws.
+
+### Scrolling Codex
+
+If the input stays pinned and Codex shows **Back to bottom** while you scroll, Codex is moving
+the conversation on the host. Chompy sends small groups of wheel events without waiting for
+each reply. A slow connection or a busy host can still delay the next screen.
+
+For local scrolling, choose **Scrollback** in [Codex’s `/tui` menu](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+and restart Codex, or try `codex --no-alt-screen` for one run. Chompy can scroll the lines
+already in the terminal history without a network round trip. It leaves the host’s settings alone.
 
 ### Scrolling Claude Code: classic and fullscreen
 

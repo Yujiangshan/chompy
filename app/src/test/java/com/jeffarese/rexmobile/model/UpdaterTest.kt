@@ -368,9 +368,29 @@ class UpdaterTest {
     }
 
     @Test
+    fun aPlayBuildCanReadSavedNotesButCannotResumeAnApkInstall() {
+        updater().apply { check() }.await { it as? UpdateState.Ready }
+        fun play(version: String) = Updater(context, scope, null, currentVersion = version, dir = dir)
+        val updated = play("0.3.2")
+        assertEquals("- New in 0.3.2", updated.justUpdated.value?.notes)
+        assertFalse(updated.canInstall())
+        updated.dismissWhatsNew()
+
+        updater().apply { check() }.await { it as? UpdateState.Ready }
+        val switched = play("0.3.1")
+        assertEquals(UpdateState.Idle, switched.state.value)
+        assertFalse(switched.canInstall())
+        assertFalse(File(dir, "rex-0.3.2.apk").exists())
+    }
+
+    @Test
     fun aBuildWithoutAFeedDoesNothing() {
         val u = Updater(context, scope, null, currentVersion = "0.3.1", dir = dir)
         assertFalse(u.enabled)
+        // The Play build can show release notes but must never ask the package manager to install.
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        assertFalse(u.canInstall())
+        assertFalse(u.installsByItself)
         u.onResume()
         u.check()
         assertEquals(UpdateState.Idle, u.state.value)

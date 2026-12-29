@@ -4,8 +4,10 @@ import android.app.Application
 import com.jeffarese.rexmobile.model.AppModel
 import kotlin.concurrent.thread
 
-class RexMobileApp : Application() {
-    private val modelLazy = lazy { AppModel(this) }
+open class RexMobileApp : Application() {
+    protected open fun createModel() = AppModel(this)
+
+    private val modelLazy = lazy { createModel() }
     val model: AppModel by modelLazy
 
     /** Whether [model] is running, so a broadcast can reach it without starting it. */

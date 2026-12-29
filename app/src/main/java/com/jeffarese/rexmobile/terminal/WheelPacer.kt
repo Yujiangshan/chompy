@@ -19,17 +19,21 @@ import kotlin.math.sign
  * batch at a time, each with as many events as scroll the lines wanted from a fresh start, and
  * with an extra event first when the direction changes, which keeps that wheel mode off.
  *
- * Other programs get one event per line, paced the same way.
- *
- * Each batch waits for the last one's answer, so on a slow link its size decides how fast a fling goes:
- * 16 events scroll 45 lines of Claude Code at a time, and 16 of another program.
+ * Other programs get one event per line. Rex delivers wheel events in order, so fullscreen
+ * Codex can take several small batches while the first reply is still on its way. The cap
+ * limits the work a stalled connection can accumulate and how far a stopped fling can coast.
  */
 class WheelPacer(
     private val intervalMs: Long = 50,
     private val maxEvents: Int = 16,
 ) {
-    /** Whether the program is Claude Code, which speeds up and turns as described above. */
-    var claude = true
+    enum class Mode { CLAUDE, CODEX, STANDARD }
+
+    var mode = Mode.CLAUDE
+    private val claude get() = mode == Mode.CLAUDE
+    private val spacingMs get() = if (mode == Mode.CODEX) 32L else intervalMs
+    private val batchSize get() = if (mode == Mode.CODEX) min(maxEvents, 8) else maxEvents
+    val maxOutstanding get() = if (mode == Mode.CODEX) 4 else 1
 
     /** Lines still to scroll, positive towards the end. */
     var pending = 0
@@ -56,10 +60,10 @@ class WheelPacer(
 
     /**
      * The wheel events to send now, negative to scroll up, or 0 to wait: for the interval to pass,
-     * or for the last batch to be answered while [busy].
+     * or for space among the outstanding batches while [busy].
      */
     fun next(now: Long, busy: Boolean): Int {
-        if (pending == 0 || busy || now - lastSentAt < intervalMs) return 0
+        if (pending == 0 || busy || now - lastSentAt < spacingMs) return 0
         val direction = pending.sign
         val want = abs(pending)
         val events: Int
@@ -68,7 +72,7 @@ class WheelPacer(
             events = claudeEventsFor(want, maxEvents)
             lines = claudeLines(events)
         } else {
-            events = min(want, maxEvents)
+            events = min(want, batchSize)
             lines = events
         }
         pending -= direction * lines
@@ -81,7 +85,7 @@ class WheelPacer(
     }
 
     /** Milliseconds until [next] may send, or -1 when nothing waits. */
-    fun waitMs(now: Long): Long = if (pending == 0) -1 else max(0, lastSentAt + intervalMs - now)
+    fun waitMs(now: Long): Long = if (pending == 0) -1 else max(0, lastSentAt + spacingMs - now)
 
     companion object {
         /** Lines Claude Code scrolls for [events] read together after a pause, as its own arithmetic gives. */

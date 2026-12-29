@@ -47,12 +47,23 @@ class PaneShortcutsTest {
         shortcuts.opened(Target("h1", "s1", "w-b1", "b1"), host("b1", metas = mapOf("b1" to claude)))
 
         val s = dynamic().single()
-        assertEquals("Fix the login test", s.shortLabel)
-        assertEquals("Fix the login test · api", s.longLabel)
+        assertEquals("Tab b1", s.shortLabel)
+        assertEquals("Tab b1 · api", s.longLabel)
         assertEquals(Notifier.ACTION_OPEN_PANE, s.intent.action)
         assertEquals("h1", s.intent.getStringExtra(Notifier.EXTRA_HOST))
         assertEquals("s1", s.intent.getStringExtra(Notifier.EXTRA_SESSION))
         assertEquals("b1", s.intent.getStringExtra(Notifier.EXTRA_BLOCK))
+    }
+
+    @Test
+    fun anAutomaticallyNamedTabStillShowsTheAgentTask() {
+        val state = host("b1", metas = mapOf("b1" to BlockMeta("s1", statuses = listOf(ProgramStatus(title = "Fix login")))))
+        val view = state.views.getValue("s1")
+        val tab = view.windows!!.single().copy(label = "Window 89abcdef")
+        shortcuts.opened(Target("h1", "s1", tab.windowId, "b1"), state.copy(
+            views = mapOf("s1" to view.copy(windows = listOf(tab))),
+        ))
+        assertEquals("Fix login", dynamic().single().shortLabel)
     }
 
     @Test

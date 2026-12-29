@@ -34,6 +34,21 @@ class PaneDirectoryTest {
     }
 
     @Test
+    fun aRenamedRexTabWinsOverBothTheAgentAndTheShellTitle() {
+        val state = splitState()
+        val tab = state.views.getValue("s").windows!!.first()
+        for (pane in listOf("left", "right")) {
+            assertEquals("Release", windowTitle(tab, state.blocks[pane]))
+        }
+        val codex = state.blocks["right"]
+        for (label in listOf(null, "  ", "Window 89abcdef")) {
+            assertEquals("Sync offline", windowTitle(tab.copy(label = label), codex))
+        }
+        assertEquals("Release · API logs", paneRows("a", "Studio", state).first().title)
+        assertEquals("Release · Sync offline", paneRows("a", "Studio", state).last().title)
+    }
+
+    @Test
     fun wordsMatchAcrossTheRightHostAndPaneInASplit() {
         val rows = paneRows("a", "Studio", splitState())
         assertEquals(2, rows.size)

@@ -7,6 +7,9 @@ import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
+import com.jeffarese.rexmobile.rex.int
+import com.jeffarese.rexmobile.rex.obj
+import com.jeffarese.rexmobile.rex.str
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** How a terminal's screen is redrawn after a fresh stream, and read for prompts, against a fake server. */
 @RunWith(RobolectricTestRunner::class)
@@ -246,6 +250,44 @@ class RemoteTerminalTest {
         val read = rex.blobReads.sumOf { it.last - it.first + 1 }
         assertTrue("read $read of $total", read < total * 0.7)
         assertTrue(screen().contains("line 8999"))
+    }
+
+    @Test
+    fun codexScrollPipelinesBoundedBatchesAndDropsUnsentLinesOnDetach() {
+        rex.block("b1").statuses = listOf(buildJsonObject { put("app", "codex"); put("state", "working") })
+        rex.block("b1").screen = "\u001b[?1049h\u001b[?1000hfullscreen"
+        val t = start()
+        val viewport = showOnScreen(t)
+        waitFor("fullscreen Codex") { t.screenInfo.value.fullscreen && host.state.value.blocks["b1"]?.app == "codex" }
+
+        // Even when Rex has yet to reply, the drag can reach it past the first batch.
+        val wheel = CopyOnWriteArrayList<JsonObject>()
+        val held = CompletableFuture<JsonElement>()
+        val answer = rex.handle
+        rex.handle = { method, payload ->
+            val event = payload.obj("event")
+            if (method == "block.event" && event?.str("type") == "wheel") {
+                wheel += event.obj("payload")!!
+                held
+            } else answer(method, payload)
+        }
+        t.scrollWheel(-70, 7, 9)
+        waitFor("four batches", 3_000) { wheel.size >= 32 }
+        pump(150)
+        assertEquals(32, wheel.size)
+        assertTrue(wheel.all { it.int("delta_y") == -1 && it.int("x") == 7 && it.int("y") == 9 })
+
+        // A new gesture must respect the same cap, without inheriting the old fling.
+        t.view = null
+        t.view = viewport.terminalView
+        t.scrollWheel(3, 10, 12)
+        pump(100)
+        assertEquals(32, wheel.size)
+        held.complete(buildJsonObject {})
+        waitFor("new gesture") { wheel.size >= 35 }
+        pump(100)
+        assertEquals(35, wheel.size)
+        assertTrue(wheel.takeLast(3).all { it.int("delta_y") == 1 && it.int("x") == 10 && it.int("y") == 12 })
     }
 
     @Test

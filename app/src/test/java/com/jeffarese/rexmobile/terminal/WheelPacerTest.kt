@@ -43,9 +43,29 @@ class WheelPacerTest {
     }
 
     @Test
+    fun codexPacesSmallBatchesAndStillHonoursStopsAndDirectionChanges() {
+        val p = WheelPacer().apply { mode = WheelPacer.Mode.CODEX }
+        p.add(-20, backlog = 60)
+        assertEquals(-8, p.next(1000, false))
+        assertEquals(0, p.next(1016, false))
+        assertEquals(16, p.waitMs(1016))
+        assertEquals(-8, p.next(1032, false))
+        assertEquals(0, p.next(1064, true))
+        assertTrue(p.clear())
+        p.add(3, backlog = 60)
+        assertEquals(3, p.next(1065, false))
+        assertEquals(0, p.pending)
+        assertEquals(4, p.maxOutstanding)
+        p.mode = WheelPacer.Mode.STANDARD
+        assertEquals(1, p.maxOutstanding)
+        p.mode = WheelPacer.Mode.CLAUDE
+        assertEquals(1, p.maxOutstanding)
+    }
+
+    @Test
     fun otherProgramsGetAnEventPerLine() {
         val p = WheelPacer(intervalMs = 50, maxEvents = 8)
-        p.claude = false
+        p.mode = WheelPacer.Mode.STANDARD
         p.add(10, backlog = 40)
         assertEquals(8, p.next(1000, false))
         assertEquals(2, p.next(1050, false))
@@ -184,7 +204,7 @@ class WheelPacerTest {
     fun aFlingOnASlowLinkArrivesInAFewRoundTrips() {
         // Three screens of 40 lines at once, with 120 ms there and back.
         for (isClaude in listOf(true, false)) {
-            val pacer = WheelPacer().apply { claude = isClaude }
+            val pacer = WheelPacer().apply { mode = if (isClaude) WheelPacer.Mode.CLAUDE else WheelPacer.Mode.STANDARD }
             val claude = ClaudeWheel().apply { dir = -1 }
             pacer.add(-120, backlog = 120)
             var now = 10_000L

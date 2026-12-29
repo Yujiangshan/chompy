@@ -138,14 +138,14 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     }
 
     /**
-     * Blocks whose note on lagging scrolls the user waved away, newest last. Kept here rather than with the
-     * terminal, which is dropped from the cache and gone after a restart.
+     * Dismissed scroll tips, keyed by program, host and pane, newest last.
+     * Keep them after a terminal leaves the cache or the app restarts.
      */
     val lagNoteDismissed = Setting(prefs.getString(LAG_NOTE_DISMISSED, null).orEmpty().split('\n').filter { it.isNotEmpty() }) {
         prefs.edit().putString(LAG_NOTE_DISMISSED, it.joinToString("\n")).apply()
     }
 
-    /** Say why when scrolling Claude in fullscreen lags. The note's "Don't show again" turns it off, and Settings back on. */
+    /** Explain delays when scrolling fullscreen Codex or Claude. The note's "Don't show again" turns it off, and Settings back on. */
     val scrollLagNote = bool(SCROLL_LAG_NOTE, true)
 
     val homeGrouping = Setting(
@@ -168,9 +168,9 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
         prefs.edit().putString("$RECENT_LAUNCH_FOLDERS:$machineKey", updated.joinToString("\n")).apply()
     }
 
-    /** Keep the lag note away from [blockId], forgetting the oldest beyond [MAX_LAG_NOTE_DISMISSED]. */
-    fun dismissLagNote(blockId: String) {
-        lagNoteDismissed.value = (lagNoteDismissed.value - blockId + blockId).takeLast(MAX_LAG_NOTE_DISMISSED)
+    /** Remember [key], forgetting the oldest beyond [MAX_LAG_NOTE_DISMISSED]. */
+    fun dismissLagNote(key: String) {
+        lagNoteDismissed.value = (lagNoteDismissed.value - key + key).takeLast(MAX_LAG_NOTE_DISMISSED)
     }
 
     val defaultTextPx: Int get() = spToPx(TerminalViewport.DEFAULT_TEXT_SP)

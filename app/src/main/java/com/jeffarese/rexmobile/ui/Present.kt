@@ -15,6 +15,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.SHELLS
 import com.jeffarese.rexmobile.rex.WindowView
 
 // How blocks and windows are named and drawn in lists.
@@ -59,20 +60,7 @@ internal fun percentDecode(s: String): String {
     return bytes.toString(Charsets.UTF_8.name())
 }
 
-/** The program a block runs, for picking its icon. */
-fun programOf(meta: BlockMeta?): String {
-    if (meta == null) return ""
-    val app = meta.app?.lowercase()
-    if (app != null && app.isNotBlank()) return app
-    val argv0 = meta.argv0?.substringAfterLast('/')?.removePrefix("-")?.lowercase()
-    val proc = meta.process?.lowercase().orEmpty()
-    // A wrapper such as a shim often runs with the real program's name in argv0.
-    return if (!argv0.isNullOrBlank() && argv0 != proc && proc !in SHELLS) argv0 else proc
-}
-
-private val SHELLS = setOf(
-    "zsh", "bash", "fish", "sh", "ash", "nu", "nushell", "dash", "ksh", "tcsh", "login", "pwsh", "powershell", "elvish", "xonsh", "cmd",
-)
+fun programOf(meta: BlockMeta?): String = meta?.programName.orEmpty()
 
 private val DEFAULT_WINDOW_LABEL = Regex("^Window [0-9a-f]{6,}$")
 
@@ -92,14 +80,18 @@ fun blockTitle(meta: BlockMeta?, fallback: String = "Terminal"): String {
     return program.ifBlank { fallback }
 }
 
-fun windowTitle(win: WindowView, meta: BlockMeta?): String {
-    val label = win.label?.takeIf { it.isNotBlank() && !DEFAULT_WINDOW_LABEL.matches(it) }
-    val fromBlock = blockTitle(meta, "")
-    return when {
-        meta?.taskTitle != null -> fromBlock
-        label != null && (fromBlock.isBlank() || fromBlock == displayProgram(meta)) -> label
-        else -> fromBlock.ifBlank { label ?: "Terminal" }
-    }
+/** A name chosen in Rex survives shell title changes and the next agent task. */
+private fun WindowView.customLabel() =
+    label?.trim()?.takeUnless { it.isEmpty() || DEFAULT_WINDOW_LABEL.matches(it) }
+
+fun windowTitle(win: WindowView, meta: BlockMeta?): String = win.customLabel() ?: blockTitle(meta)
+
+/** A split tab has a single label, but each row in the switcher or agent board names one pane. */
+internal fun paneRowTitle(win: WindowView, meta: BlockMeta?): String {
+    val label = win.customLabel() ?: return blockTitle(meta)
+    if (win.terminalBlocks.size < 2) return label
+    val pane = blockTitle(meta, "")
+    return if (pane.isBlank() || pane == label) label else "$label · $pane"
 }
 
 /** True when the main line is just the program's name, so the path is worth showing beside it. */

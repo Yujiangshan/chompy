@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.PredictiveBackHandler
@@ -67,7 +68,9 @@ private sealed interface Screen {
     data object Settings : Screen
     data object Hosts : Screen
     data class Acp(val host: HostConnection, val machine: LaunchMachine, val folder: String?, val agent: String?) : Screen
-    data class Terminal(val target: Target) : Screen
+    // A notification can reopen the original target after an in-session tab change. Each
+    // visit needs its own identity even when its starting target happens to be the same.
+    class Terminal(val target: Target) : Screen
 }
 
 /** A pane to open, from a notification's tap. */
@@ -275,9 +278,10 @@ class MainActivity : ComponentActivity() {
                                 back = true
                                 stack = listOf(Screen.Home)
                             })
-                            // A new target is a new screen: its tab, pane and terminal view start fresh.
-                            is Screen.Terminal -> key(s.target) {
-                                TerminalScreen(model, s.target, onBack = ::pop, onSwitch = { next ->
+                            is Screen.Terminal -> key(s) {
+                                TerminalScreen(model, s.target, onBack = {
+                                    if (stack.lastOrNull() === s) pop()
+                                }, onSwitch = { next ->
                                     // Replace this screen so Back always returns to the same Home view.
                                     if (stack.lastOrNull() == s) {
                                         paneRequest = null
@@ -288,10 +292,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    AlertBanner(model, onOpen = { target ->
-                        paneRequest = null
-                        back = false
-                        stack = listOf(Screen.Home, Screen.Terminal(target))
+                    AlertBanner(model, onOpen = { alert ->
+                        paneRequest = PaneRequest(alert.hostId, alert.sessionId, alert.blockId)
                     })
                     paneRequest?.let { request ->
                         LaunchedEffect(request) {
@@ -300,6 +302,8 @@ class MainActivity : ComponentActivity() {
                             if (target != null) {
                                 back = false
                                 stack = listOf(Screen.Home, Screen.Terminal(target))
+                            } else {
+                                Toast.makeText(this@MainActivity, "Couldn't find this terminal", Toast.LENGTH_SHORT).show()
                             }
                             paneRequest = null
                         }

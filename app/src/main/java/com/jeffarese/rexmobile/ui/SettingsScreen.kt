@@ -309,7 +309,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     Divider()
                     SwitchRow(
                         "Say when scrolling lags",
-                        "When scrolling Claude in fullscreen waits on the network, a note says why",
+                        "Explain delays when scrolling fullscreen Codex or Claude over the network",
                         lagNote,
                     ) { settings.scrollLagNote.value = it }
                     Divider()

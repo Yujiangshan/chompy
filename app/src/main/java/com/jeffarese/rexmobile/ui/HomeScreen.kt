@@ -292,7 +292,7 @@ fun HomeScreen(
     fun clear(entries: List<BoardEntry>) {
         val batch = entries.map { Cleared(it.hostId, it.blockId, it.meta.statuses) }
         batch.forEach { cleared[it.key] = it }
-        val message = entries.singleOrNull()?.let { "Cleared “${blockTitle(it.meta)}”" }
+        val message = entries.singleOrNull()?.let { "Cleared “${it.title}”" }
             ?: "Cleared ${entries.size} ${entries.first().group.label.lowercase()}"
         // One still up for an earlier clear goes, which settles that one.
         snackbar.currentSnackbarData?.dismiss()
@@ -882,6 +882,8 @@ internal data class BoardEntry(
 ) {
     val key get() = "$hostId/$blockId"
 
+    val title get() = paneRowTitle(window, meta)
+
     /** Finished one way or the other and not looked at yet, so there is something to clear. */
     val clearable get() = unseen && (group == BoardGroup.FAILED || group == BoardGroup.DONE)
 }
@@ -924,7 +926,7 @@ internal fun agentBoard(hosts: List<Pair<HostConfig, HostState>>, withSeen: Bool
         when (a.group) {
             BoardGroup.NEEDS_YOU -> ta.compareTo(tb)
             BoardGroup.FAILED, BoardGroup.DONE -> tb.compareTo(ta)
-            BoardGroup.WORKING -> blockTitle(a.meta).compareTo(blockTitle(b.meta), ignoreCase = true)
+            BoardGroup.WORKING -> a.title.compareTo(b.title, ignoreCase = true)
         }
     }.thenBy { it.blockId },
 )
@@ -1037,7 +1039,7 @@ private fun AgentCard(
 ) {
     val status = e.meta.status
     val color = e.group.color()
-    val title = blockTitle(e.meta)
+    val title = e.title
     val detail = agentDetail(e.meta, title)
     val shape = RoundedCornerShape(
         topStart = if (first) HOME_CARD else 0.dp, topEnd = if (first) HOME_CARD else 0.dp,

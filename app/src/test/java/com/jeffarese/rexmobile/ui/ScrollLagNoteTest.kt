@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +18,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
 class ScrollLagNoteTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun codexExplainsWhereToChangeModesWithoutSendingACommand() {
+        var dismissed = false
+        rule.setContent { ScrollLagNote(onDismiss = { dismissed = true }, onNever = {}, isCodex = true) }
+        rule.onNodeWithText("Fullscreen Codex", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Scrollback in /tui", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Claude", substring = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Dismiss").performClick()
+        assertTrue(dismissed)
+    }
 
     @Test
     fun explainsAndOffersNothingToSwitch() {

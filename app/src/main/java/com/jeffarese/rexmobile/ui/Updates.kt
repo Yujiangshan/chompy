@@ -207,8 +207,8 @@ fun UpdateSheet(updater: Updater, onDismiss: () -> Unit) {
     // Read again on each return, as from Android's settings, where the user may have just allowed it.
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
-    val canInstall = remember(resumed, state) { updater.canInstall() }
-    val byItself = remember(resumed, state) { updater.installsByItself }
+    val canInstall = remember(resumed, state) { state is UpdateState.Ready && updater.canInstall() }
+    val byItself = remember(resumed, state) { state is UpdateState.Ready && updater.installsByItself }
     val pending = state as? UpdateState.WithRelease
     val release = pending?.release ?: justUpdated
     if (release == null) {

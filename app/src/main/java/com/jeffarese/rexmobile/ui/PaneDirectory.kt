@@ -47,7 +47,7 @@ internal fun paneRows(hostId: String, hostLabel: String, state: HostState): List
                 val bid = block.blockId
                 val meta = state.blocks[bid]
                 if (meta?.exited == true || !seen.add(bid)) continue
-                val title = windowTitle(window, meta)
+                val title = paneRowTitle(window, meta)
                 val program = programOf(meta)
                 val rawFolder = meta?.pwd
                 val folder = prettyPath(rawFolder)

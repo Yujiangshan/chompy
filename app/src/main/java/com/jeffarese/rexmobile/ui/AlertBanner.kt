@@ -60,7 +60,7 @@ import kotlinx.coroutines.delay
  * dismiss it. Screen readers say it once they are done speaking, and offer to dismiss it.
  */
 @Composable
-fun AlertBanner(model: AppModel, onOpen: (Target) -> Unit) {
+fun AlertBanner(model: AppModel, onOpen: (Alert) -> Unit) {
     var current by remember { mutableStateOf<Alert?>(null) }
     var shownAt by remember { mutableStateOf(0L) }
     // How far the banner has been dragged up, in pixels: it follows the finger.
@@ -116,8 +116,7 @@ fun AlertBanner(model: AppModel, onOpen: (Target) -> Unit) {
             alert, host?.config?.label, program,
             onClick = {
                 current = null
-                val requested = Target(alert.hostId, alert.sessionId, "", alert.blockId)
-                host?.let { requested.resolveIn(it.id, it.state.value) }?.let(onOpen)
+                onOpen(alert)
             },
             modifier = Modifier.statusBarsPadding()
                 .semantics {

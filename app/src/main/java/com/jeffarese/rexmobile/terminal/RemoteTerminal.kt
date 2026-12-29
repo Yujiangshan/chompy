@@ -3,6 +3,7 @@ package com.jeffarese.rexmobile.terminal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.jeffarese.rexmobile.model.CODEX_PROGRAMS
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.rex.BlockStream
@@ -981,6 +982,9 @@ class RemoteTerminal(
     private var wheelColumn = 0
     private var wheelRow = 0
     private var wheelLoop: Job? = null
+    // Each job is the last event of an ordered batch. A touch cancels unsent lines only,
+    // so keep counting outstanding replies across gestures.
+    private val wheelBatches = ArrayDeque<Job>()
     /** The last wheel event sent; once it is answered, so are the ones before it, as block.event runs in order. */
     @Volatile private var lastWheelCall: Job? = null
     /** The direction of the last wheel event sent, 1 down or -1 up; 0 before any. */
@@ -1003,7 +1007,12 @@ class RemoteTerminal(
         if (lines == 0) return
         wheelColumn = column
         wheelRow = row
-        wheelPacer.claude = _screenInfo.value.claudeMode != null
+        val info = _screenInfo.value
+        wheelPacer.mode = when {
+            info.claudeMode != null -> WheelPacer.Mode.CLAUDE
+            info.fullscreen && host.state.value.blocks[blockId]?.programName in CODEX_PROGRAMS -> WheelPacer.Mode.CODEX
+            else -> WheelPacer.Mode.STANDARD
+        }
         // As many lines can wait to be sent as one fling scrolls; beyond that the finger is far ahead anyway.
         wheelPacer.add(lines, TerminalView.MAX_FLING_WHEEL_SCREENS * max(20, session.emulator?.mRows ?: 24))
         if (wheelLoop?.isActive != true) wheelLoop = scope.launch { pumpWheel() }
@@ -1021,22 +1030,23 @@ class RemoteTerminal(
     }
 
     private suspend fun pumpWheel() {
-        while (true) {
+        while (wheelPacer.pending != 0) {
+            while (wheelBatches.firstOrNull()?.isCompleted == true) wheelBatches.removeFirst()
+            val barrier = when {
+                wheelPacer.maxOutstanding == 1 -> lastWheelCall?.takeIf { it.isActive }
+                wheelBatches.size >= wheelPacer.maxOutstanding -> wheelBatches.first()
+                else -> null
+            }
             val now = SystemClock.uptimeMillis()
-            val last = lastWheelCall
-            val busy = last?.isActive == true
-            val events = wheelPacer.next(now, busy)
-            if (events != 0) {
-                sendWheel(events)
-                continue
+            val events = wheelPacer.next(now, busy = barrier != null)
+            when {
+                events != 0 -> {
+                    sendWheel(events)
+                    lastWheelCall?.let(wheelBatches::addLast)
+                }
+                barrier != null -> barrier.join()
+                else -> delay(max(1L, wheelPacer.waitMs(now)))
             }
-            if (busy) {
-                last!!.join()
-                continue
-            }
-            val wait = wheelPacer.waitMs(now)
-            if (wait < 0) return
-            delay(max(1L, wait))
         }
     }
 

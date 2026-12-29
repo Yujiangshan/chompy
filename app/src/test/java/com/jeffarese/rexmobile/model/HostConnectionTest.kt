@@ -153,6 +153,31 @@ class HostConnectionTest {
     }
 
     @Test
+    fun windowRenameUpdatesOnlyItsTabWithoutWaitingForTheNextView() {
+        host.connect()
+        fun window() = host.state.value.views["s1"]?.windows?.singleOrNull()
+        waitFor("the first view") { window() != null }
+        fun rename(id: String, label: String) = rex.controls.last().event(buildJsonObject {
+            put("type", "session_event")
+            putJsonObject("payload") {
+                put("session_id", "s1")
+                putJsonObject("event") {
+                    put("type", "window_label_changed")
+                    putJsonObject("payload") { put("window_id", id); put("label", label) }
+                }
+            }
+        })
+        rename("w1", "Release")
+        rename("w2", "Elsewhere")
+        rex.controls.last().blockEvent("b1", "title_changed", buildJsonObject { put("title", "From shell") })
+        waitFor("events delivered") { host.state.value.blocks["b1"]?.title == "From shell" }
+        assertEquals("Release", window()?.label)
+        assertEquals(listOf("b1", "b2"), window()?.terminalBlocks?.map { it.blockId })
+        rename("w1", "Window 89abcdef")
+        waitFor("reset name") { window()?.label == "Window 89abcdef" }
+    }
+
+    @Test
     fun aViewChangeAnnouncedDuringItsReadIsReadToo() {
         host.connect()
         waitFor("the first view") { host.state.value.views["s1"]?.revision == 1L }

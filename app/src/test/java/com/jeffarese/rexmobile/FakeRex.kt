@@ -129,6 +129,12 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
                 putJsonArray("layers") {
                     add(buildJsonObject {
                         put("kind", "tiled")
+                        if (blocks.size == 2) putJsonObject("layout") {
+                            putJsonObject("split") {
+                                putJsonObject("before") { put("block_id", blocks[0].id) }
+                                putJsonObject("after") { put("block_id", blocks[1].id) }
+                            }
+                        }
                         putJsonArray("blocks") {
                             blocks.forEach { b -> add(buildJsonObject { put("block_id", b.id); put("creator_name", TERMINAL_CREATOR) }) }
                         }
