@@ -53,9 +53,9 @@ object RexFonts {
 
     /** For Compose: regular and bold, with the symbol fonts when there are custom fallbacks. */
     fun monoFamily(): FontFamily = mono?.let { FontFamily(it) }
-        ?: FontFamily(Font(R.font.sarasa_fixed_tc_semibold), Font(R.font.sarasa_fixed_tc_bold, FontWeight.Bold))
+        ?: FontFamily(Font(R.font.lxgw_wenkai_mono_medium))
 
-    private fun plain(): Typeface? = app?.let { ctx -> runCatching { ResourcesCompat.getFont(ctx, R.font.sarasa_fixed_tc_semibold) }.getOrNull() }
+    private fun plain(): Typeface? = app?.let { ctx -> runCatching { ResourcesCompat.getFont(ctx, R.font.lxgw_wenkai_mono_medium) }.getOrNull() }
 
     private fun build(bold: Boolean): Typeface? {
         if (Build.VERSION.SDK_INT < 29) return null
@@ -82,8 +82,8 @@ object RexFonts {
     private class Files(res: Resources) {
         private fun font(res: Resources, id: Int, weight: Int = 400) = android.graphics.fonts.Font.Builder(res, id).setWeight(weight).build()
 
-        private val regular = font(res, R.font.sarasa_fixed_tc_semibold)
-        private val bold = font(res, R.font.sarasa_fixed_tc_bold, 700)
+        private val regular = font(res, R.font.lxgw_wenkai_mono_medium)
+        private val bold = font(res, R.font.lxgw_wenkai_mono_medium, 700)
         private val symbols = SYMBOLS.map { android.graphics.fonts.FontFamily.Builder(font(res, it)).build() }
 
         fun typeface(withBold: Boolean): Typeface {

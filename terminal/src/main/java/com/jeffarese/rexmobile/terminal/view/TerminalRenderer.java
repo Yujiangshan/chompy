@@ -308,6 +308,11 @@ public final class TerminalRenderer {
         }
         final float textLeft = centered ? left + (runWidthColumns - mes) * mFontWidth / 2 : left;
 
+        final boolean einkMode = palette[TextStyle.COLOR_INDEX_BACKGROUND] == 0xFFFFFFFF;
+        if (einkMode && !reverseVideoHere && cursor == 0 && backColor != 0xFFFFFFFF && luma(backColor) < 200) {
+            backColor = 0xFFE8E8E8;
+        }
+
         if (backColor != palette[TextStyle.COLOR_INDEX_BACKGROUND]) {
             // Only draw non-default background.
             mTextPaint.setColor(backColor);
@@ -323,7 +328,6 @@ public final class TerminalRenderer {
         }
 
         if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
-            final boolean einkMode = palette[TextStyle.COLOR_INDEX_BACKGROUND] == 0xFFFFFFFF;
             if (einkMode) {
                 final int bgLuma = luma(backColor);
                 final int fgLuma = luma(foreColor);
