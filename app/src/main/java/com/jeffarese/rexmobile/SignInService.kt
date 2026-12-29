@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.jeffarese.rexmobile.model.Notifier
 import kotlinx.coroutines.CoroutineScope
@@ -31,10 +30,8 @@ class SignInService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val model = (application as RexMobileApp).model
-        ServiceCompat.startForeground(
-            this, Notifier.SIGNING_IN_ID, model.notifier.signingIn(),
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0,
-        )
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0
+        if (!promoteOrStop(startId, Notifier.SIGNING_IN_ID, model.notifier.signingIn(), type)) return START_NOT_STICKY
         waiting?.cancel()
         waiting = scope.launch {
             model.tailnet.signingIn.first { !it }

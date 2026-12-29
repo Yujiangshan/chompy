@@ -7,10 +7,8 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.animate
@@ -23,7 +21,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,7 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
-import android.graphics.Color as AndroidColor
+import androidx.core.view.WindowCompat
 import com.jeffarese.rexmobile.model.Appearance
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.LaunchMachine
@@ -57,7 +60,6 @@ import com.jeffarese.rexmobile.ui.TerminalScreen
 import com.jeffarese.rexmobile.ui.acp.AcpScreen
 import com.jeffarese.rexmobile.ui.onboarding.FirstRun
 import com.jeffarese.rexmobile.ui.onboarding.OnboardingScreen
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,9 +108,10 @@ class MainActivity : ComponentActivity() {
 
     /** Status and navigation bar icons that show up on the theme: light ones on a dark theme. */
     private fun barsFor(dark: Boolean) {
-        val style = if (dark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-        else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
 
     /**
@@ -131,6 +134,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) paneRequest = intent?.paneRequest()
         // Started now unless a crash report is waiting, so the first frame is in the theme's colors.
         if (CrashLog.read(this) == null) (application as RexMobileApp).model
+        // The theme makes the bars transparent on older Android versions. Keep icon
+        // contrast in sync with the app even when it differs from the device theme.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         barsFor(Rex.palette.dark)
         super.onCreate(savedInstanceState)
         // Until Compose draws, and wherever it hasn't yet, such as behind the keyboard as it opens: the
@@ -177,17 +183,22 @@ class MainActivity : ComponentActivity() {
                 var stack by remember {
                     mutableStateOf(listOf(if (firstRun.shouldShow(model.hostStore.hosts.value)) Screen.Welcome else Screen.Home))
                 }
-                val screen = stack.last()
+                val path = stack
+                val screen = path.last()
+                val previous = path.getOrNull(path.lastIndex - 1)
                 // Whether the last move went back, for the direction screens slide: Settings is under Hosts.
                 var back by remember { mutableStateOf(false) }
                 val navState = remember { SeekableTransitionState(screen) }
                 val nav = rememberTransition(navState, label = "nav")
                 // How far a back swipe has gone, while there is one.
-                var swipe by remember { mutableStateOf<Float?>(null) }
+                var swipe by remember(path) { mutableStateOf<Float?>(null) }
                 val swiped = swipe
-                if (swiped != null) {
-                    // The screen follows the finger, with the one under it showing through.
-                    LaunchedEffect(swiped) { navState.seekTo(swiped, targetState = stack[stack.size - 2]) }
+                if (swiped != null && previous != null) {
+                    // A close or a notification can replace the stack before this effect runs.
+                    // Preview only the destination captured with this gesture.
+                    LaunchedEffect(path, swiped) {
+                        if (stack === path) navState.seekTo(swiped, targetState = previous)
+                    }
                 } else {
                     LaunchedEffect(screen) {
                         if (navState.currentState != screen) {
@@ -215,15 +226,13 @@ class MainActivity : ComponentActivity() {
                 }
                 // Back as Android 14 and later show it: a swipe peeks at the screen under this one. A press of
                 // a back button, or Back from a test, comes with no progress and goes back at once.
-                PredictiveBackHandler(enabled = stack.size > 1) { progress ->
-                    back = true
+                PredictiveBackHandler(enabled = previous != null) { progress ->
+                    if (stack === path) back = true
                     try {
                         progress.collect { swipe = it.progress }
+                        if (previous != null && stack === path) pop()
+                    } finally {
                         swipe = null
-                        pop()
-                    } catch (e: CancellationException) {
-                        swipe = null
-                        throw e
                     }
                 }
                 val saved = rememberSaveableStateHolder()
@@ -242,7 +251,11 @@ class MainActivity : ComponentActivity() {
 
                 // No background of its own: the window's, kept in Rex.bg above, is already behind every screen.
                 // Another full-screen fill under each screen's own costs the GPU on every frame.
-                HapticsFromSettings(model.settings) { CompositionLocalProvider(LocalOwnTailnet provides (tailnetState is TailnetState.On)) { Box(Modifier.fillMaxSize()) {
+                // Every destination shares the side insets. Each screen owns its header,
+                // bottom controls and keyboard padding.
+                val content = Modifier.fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                HapticsFromSettings(model.settings) { CompositionLocalProvider(LocalOwnTailnet provides (tailnetState is TailnetState.On)) { Box(content) {
                     nav.AnimatedContent(
                         transitionSpec = {
                             val forward = !back && targetState !is Screen.Home

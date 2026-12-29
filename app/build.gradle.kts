@@ -1,8 +1,8 @@
+import com.android.build.api.variant.HostTestBuilder
 import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("androidx.baselineprofile")
@@ -39,8 +39,8 @@ android {
         applicationId = "com.jeffarese.chompy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 67
-        versionName = "0.5.18"
+        versionCode = 68
+        versionName = "0.5.19"
         buildConfigField("String", "DEFAULT_HOSTS", "\"${defaultHosts.replace("\"", "")}\"")
         // Only release builds update themselves: others are signed with another key, so couldn't.
         buildConfigField("String", "UPDATE_REPO", "\"\"")
@@ -107,7 +107,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -131,9 +130,8 @@ android {
 
 // The benchmark build type is for instrumented benchmarks only, and play differs from release only in
 // what it leaves out: no unit test run of their own.
-androidComponents {
-    beforeVariants(selector().withBuildType("benchmark")) { it.enableUnitTest = false }
-    beforeVariants(selector().withBuildType("play")) { it.enableUnitTest = false }
+androidComponents.beforeVariants { variant ->
+    variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = variant.buildType in setOf("debug", "release")
 }
 
 // The app's baseline profile, from the generator in :baselineprofile (scripts/generate-baseline-profile.sh).
@@ -145,20 +143,26 @@ baselineProfile {
 }
 
 // The fonts', the terminal engine's and the tab logos' licenses ship inside the app, for Settings' open-source licenses page.
-val licenseAssets = layout.buildDirectory.dir("generated/licenseAssets")
-val copyLicenses by tasks.registering(Copy::class) {
-    from("FONT-LICENSE-OFL.txt")
-    from(rootProject.file("terminal/native/ENGINE-LICENSES.txt"))
-    from(rootProject.file("art/glyphs/GLYPH-LICENSES.txt"))
-    into(licenseAssets.map { it.dir("licenses") })
+abstract class CopyLicenses : Sync() {
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
 }
-android.sourceSets.getByName("main").assets.srcDir(licenseAssets)
-tasks.named("preBuild") { dependsOn(copyLicenses) }
+
+androidComponents.onVariants { variant ->
+    val copyLicenses = tasks.register<CopyLicenses>("copy${variant.name.replaceFirstChar { it.uppercase() }}Licenses") {
+        into(outputDir)
+        into("licenses") {
+            from("FONT-LICENSE-OFL.txt")
+            from(rootProject.file("terminal/native/ENGINE-LICENSES.txt"))
+            from(rootProject.file("art/glyphs/GLYPH-LICENSES.txt"))
+        }
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(copyLicenses, CopyLicenses::outputDir)
+}
 
 dependencies {
     implementation(project(":terminal"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    val composeBom = platform("androidx.compose:compose-bom:2025.11.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
@@ -168,12 +172,17 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Scans a pairing code without the camera permission: Play services draws the scanner.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    constraints {
+        implementation("androidx.fragment:fragment:1.9.2") {
+            because("Play services still requests Fragment 1.0.0 through the code scanner")
+        }
+    }
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // 1.3, which Compose brings, installs no profile on Android 15 or later; 1.4 does. The updater also

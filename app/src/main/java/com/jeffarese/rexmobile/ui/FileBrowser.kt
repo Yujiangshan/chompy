@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -141,7 +141,7 @@ fun FileBrowserDialog(files: RemoteFiles, onDismiss: () -> Unit) {
     val atRoot = here == "/" || here.isEmpty()
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Rex.bg).systemBarsPadding()) {
+        Box(Modifier.fillMaxSize().background(Rex.bg).safeDrawingPadding()) {
             val o = opened
             if (o != null) {
                 BackHandler { opened = null }

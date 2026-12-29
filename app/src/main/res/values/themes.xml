@@ -1,8 +1,12 @@
 <resources>
-    <style name="Theme.RexMobile" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/bg</item>
+    <!-- Android 8 through 14 need explicit transparency for edge-to-edge content. -->
+    <style name="AppWindow" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.RexMobile" parent="@style/AppWindow">
+        <item name="android:windowBackground">@color/bg</item>
     </style>
 
     <!-- What Android 13 and later start the app in while it is light (see MainActivity.startingTheme), so it

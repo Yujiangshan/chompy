@@ -318,7 +318,10 @@ public final class TerminalBuffer {
 
     /** Room in what reads fill for {@code count} rows. */
     private void reserve(int count) {
-        if (mWraps == null || mWraps.length < count || mStarts.length < count * (mColumns + 1)) {
+        // Each row has an extra text offset. After a wider, shorter resize, the offsets can
+        // still fit while the number of cells (and therefore the styles array) has grown.
+        if (mWraps == null || mWraps.length < count || mStarts.length < count * (mColumns + 1)
+                || mStyles.length < count * mColumns) {
             final int rows = Math.max(count, Math.max(mScreenRows, READ_AHEAD + 1));
             mStarts = new int[rows * (mColumns + 1)];
             mStyles = new long[rows * mColumns];

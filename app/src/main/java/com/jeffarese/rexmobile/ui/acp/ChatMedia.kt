@@ -199,7 +199,7 @@ internal fun MediaDialogs(viewer: MediaViewer) {
     val current = gallery.getOrNull(viewer.index) ?: return
     fun close() { viewer.gallery = emptyList() }
     Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Rex.bg).systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().background(Rex.bg).safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(current.name, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)

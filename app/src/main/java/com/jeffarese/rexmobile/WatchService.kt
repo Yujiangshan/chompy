@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.ServiceCompat
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.Notifier
@@ -38,10 +37,9 @@ class WatchService : Service() {
             return START_NOT_STICKY
         }
         val notifier = model.notifier
-        ServiceCompat.startForeground(
-            this, Notifier.WATCHING_ID, notifier.watching(summary(model.hostStates.value.map { it.second })),
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
-        )
+        val notification = notifier.watching(summary(model.hostStates.value.map { it.second }))
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        if (!promoteOrStop(startId, Notifier.WATCHING_ID, notification, type)) return START_NOT_STICKY
         // After Android restarted the service, the app itself may not have opened yet.
         model.onWatchStarted()
         updates?.cancel()

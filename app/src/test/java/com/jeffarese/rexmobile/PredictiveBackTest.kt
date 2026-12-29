@@ -1,10 +1,12 @@
 package com.jeffarese.rexmobile
 
 import androidx.activity.BackEventCompat
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,5 +58,19 @@ class PredictiveBackTest {
         rule.runOnUiThread { back.onBackPressed() }
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertDoesNotExist()
+    }
+
+    @Test
+    fun aToolbarBackDuringASwipeLeavesHomeInPlace() {
+        halfwayBackFromSettings()
+        // Invoke the toolbar action directly while the sliding screen is only half visible.
+        rule.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnUiThread {
+            back.dispatchOnBackProgressed(swipe(0.9f))
+            back.dispatchOnBackCancelled()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Settings").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Show agents only").assertExists()
     }
 }

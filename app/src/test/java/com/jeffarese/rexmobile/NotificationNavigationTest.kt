@@ -1,6 +1,8 @@
 package com.jeffarese.rexmobile
 
 import android.view.WindowInsets
+import androidx.activity.BackEventCompat
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -85,5 +87,22 @@ class NotificationNavigationTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Back to first").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Back to first").performClick()
         rule.waitUntil(5_000) { model.visiblePane == PaneId(hostId, "b1") }
+    }
+
+    @Test
+    fun aNotificationDuringASwipeKeepsTheNewlyOpenedPane() {
+        val back = rule.activity.onBackPressedDispatcher
+        rule.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 500f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(70f, 500f, 0.4f, BackEventCompat.EDGE_LEFT))
+        }
+        rule.waitForIdle()
+        tapNotification()
+        rule.waitUntil(5_000) { model.visiblePane == PaneId(hostId, "b1") }
+        rule.runOnUiThread { back.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Switch terminal").assertTextContains("First")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("Settings").assertExists()
     }
 }
