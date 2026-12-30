@@ -71,10 +71,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 private val LOCALHOST_URL = Regex("""^(https?://)(localhost|127\.0\.0\.1|\[::1])(:[0-9]+)?(/.*)?$""", RegexOption.IGNORE_CASE)
+private val PREVIEW_URL_IN_LINE = Regex("""https?://(?:localhost|127\.0\.0\.1|192\.168\.[0-9.]+|10\.[0-9.]+):18790/preview/[0-9a-f]{32}""", RegexOption.IGNORE_CASE)
 private val MEDIA_PATH_REGEX = Regex("""(?:/Users/|/tmp/|~/)[^\s<>"'`()\[\]─-╿]+\.(?:png|jpe?g|webp|gif|bmp|mp4|mov|webm|mkv|mp3|wav|m4a|aac|ogg|flac)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
 private val MEDIA_PATH_CONT = Regex("""^[^\s<>"'`()\[\]─-╿]+""")
 private val MEDIA_INDENT = charArrayOf(' ', '\t', '│', '⎿')
@@ -82,15 +84,34 @@ private val MEDIA_INDENT = charArrayOf(' ', '\t', '│', '⎿')
 private val EINK_IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 internal val EINK_AV_EXTS = setOf("mp4", "mov", "webm", "mkv", "mp3", "wav", "m4a", "aac", "ogg", "flac")
 
+private const val STUDIO_LAN_MEDIA_HOST = "192.168.50.67"
+
 private val previewHttp by lazy {
     OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 }
 
-private const val STUDIO_LAN_MEDIA_HOST = "192.168.50.67"
+internal data class RecentMediaItem(
+    val id: String,
+    val name: String,
+    val folder: String,
+    val type: String,
+    val fullUrl: String,
+)
+
+internal fun lanMediaHost(hostUrl: String?): String {
+    val remoteHost = hostUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }?.takeIf {
+        it.isNotBlank() && !it.equals("localhost", ignoreCase = true) && it != "127.0.0.1"
+    }
+    return if (remoteHost != null && (remoteHost.startsWith("192.168.") || remoteHost.startsWith("10."))) {
+        remoteHost
+    } else {
+        STUDIO_LAN_MEDIA_HOST
+    }
+}
 
 /** Rewrite localhost/127.0.0.1 preview links to the LAN/EasyTier host (never Tailscale for :18790). */
 internal fun rewriteLocalPreviewUrl(url: String, hostUrl: String?): String {
@@ -100,8 +121,7 @@ internal fun rewriteLocalPreviewUrl(url: String, hostUrl: String?): String {
         it.isNotBlank() && !it.equals("localhost", ignoreCase = true) && it != "127.0.0.1"
     }
     val targetHost = if (port == ":18790") {
-        if (remoteHost != null && (remoteHost.startsWith("192.168.") || remoteHost.startsWith("10."))) remoteHost
-        else STUDIO_LAN_MEDIA_HOST
+        lanMediaHost(hostUrl)
     } else {
         remoteHost ?: return url
     }
@@ -109,6 +129,123 @@ internal fun rewriteLocalPreviewUrl(url: String, hostUrl: String?): String {
     val scheme = m.groupValues[1]
     val path = m.groupValues[4]
     return "$scheme$formattedHost$port$path"
+}
+
+/** Fetch recently registered media from Mac's 18790 LAN/EasyTier preview service. */
+internal suspend fun fetchRecentMedia(hostUrl: String?): List<RecentMediaItem> = withContext(Dispatchers.IO) {
+    val host = lanMediaHost(hostUrl)
+    val base = "http://$host:18790"
+    try {
+        val req = Request.Builder().url("$base/recent").get().build()
+        previewHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext emptyList()
+            val body = resp.body?.string().orEmpty()
+            val arr = JSONArray(body)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val name = o.optString("name")
+                    val urlPath = o.optString("url")
+                    if (id.isNotBlank() && name.isNotBlank() && urlPath.isNotBlank()) {
+                        add(
+                            RecentMediaItem(
+                                id = id,
+                                name = name,
+                                folder = o.optString("folder"),
+                                type = o.optString("type", "image"),
+                                fullUrl = if (urlPath.startsWith("http")) urlPath else "$base$urlPath",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+/** Display column of char index [targetIdx] in [text], treating CJK wide chars as 2 columns. */
+private fun displayColOf(text: String, targetIdx: Int): Int {
+    var col = 0
+    var i = 0
+    val limit = minOf(targetIdx, text.length)
+    while (i < limit) {
+        val cp = text.codePointAt(i)
+        col += if (isWideCodePoint(cp)) 2 else 1
+        i += Character.charCount(cp)
+    }
+    return col
+}
+
+private fun isWideCodePoint(cp: Int): Boolean =
+    (cp in 0x1100..0x115F) || (cp in 0x2E80..0xA4CF) || (cp in 0xAC00..0xD7A3) ||
+        (cp in 0xF900..0xFAFF) || (cp in 0xFE10..0xFE6F) || (cp in 0xFF00..0xFF60) ||
+        (cp in 0xFFE0..0xFFE6) || (cp >= 0x20000)
+
+private fun colHitsSpan(col: Int, line: String, startIdx: Int, endIdx: Int): Boolean {
+    val startCol = displayColOf(line, startIdx)
+    val endCol = displayColOf(line, endIdx)
+    return col in (startCol - 2)..(endCol + 2)
+}
+
+/**
+ * Check whether a tap at terminal column [col] on [rowText] landed on a media preview link
+ * (visible :18790 URL, captured OSC-8 media link, recent 18790 media filename, or media path).
+ * Returns non-null to intercept the tap on the phone instead of sending a mouse click to Mac.
+ */
+internal fun matchTappedMedia(
+    col: Int,
+    rowText: String,
+    oscLinks: List<Pair<String, String>>,
+    recentMedia: List<RecentMediaItem>,
+    hostUrl: String?,
+): PreviewTarget? {
+    // 1. Visible :18790/preview/... URL on the tapped row.
+    for (m in PREVIEW_URL_IN_LINE.findAll(rowText)) {
+        if (colHitsSpan(col, rowText, m.range.first, m.range.last + 1)) {
+            val mapped = rewriteLocalPreviewUrl(m.value, hostUrl)
+            return PreviewTarget.RemoteUrl(m.value, mapped, mapped.substringAfterLast('/'))
+        }
+    }
+    // 2. Live captured OSC-8 hyperlink (e.g. Markdown [filename.mp4](http://localhost:18790/preview/...)).
+    for ((label, rawUrl) in oscLinks) {
+        if (label.length < 2) continue
+        val isMediaLink = rawUrl.contains(":18790/preview/") || looksLikeMediaUrl(rawUrl)
+        if (!isMediaLink) continue
+        var from = 0
+        while (true) {
+            val idx = rowText.indexOf(label, from)
+            if (idx < 0) break
+            if (colHitsSpan(col, rowText, idx, idx + label.length)) {
+                val mapped = rewriteLocalPreviewUrl(rawUrl, hostUrl)
+                return PreviewTarget.RemoteUrl(rawUrl, mapped, label)
+            }
+            from = idx + label.length
+        }
+    }
+    // 3. Recent registered media filename from Mac's 18790 /recent list (works even across snapshots!).
+    for (item in recentMedia) {
+        if (item.name.length < 3) continue
+        var from = 0
+        while (true) {
+            val idx = rowText.indexOf(item.name, from)
+            if (idx < 0) break
+            if (colHitsSpan(col, rowText, idx, idx + item.name.length)) {
+                return PreviewTarget.RemoteUrl(item.fullUrl, item.fullUrl, item.name)
+            }
+            from = idx + item.name.length
+        }
+    }
+    // 4. Absolute media file path on the tapped row.
+    for (m in MEDIA_PATH_REGEX.findAll(rowText)) {
+        if (colHitsSpan(col, rowText, m.range.first, m.range.last + 1)) {
+            val clean = m.value.trimEnd('.', ',', ';', ':', '!', '?', '\'', '"')
+            return PreviewTarget.RemotePath(clean)
+        }
+    }
+    return null
 }
 
 /** Media file paths visible in the terminal's text and scrollback, newest first. */
@@ -122,7 +259,6 @@ internal fun screenMediaPaths(terminal: RemoteTerminal, max: Int = 10): List<Str
 internal fun findMediaPaths(lines: List<String>, columns: Int, max: Int = 10): List<String> {
     val found = LinkedHashSet<String>()
     for ((i, line) in lines.withIndex()) {
-        // Also stitch lines that may have wrapped a long path before the extension.
         val stitched = buildString {
             append(line.trimEnd())
             var row = i
@@ -151,8 +287,8 @@ private fun openInBrowserTab(context: Context, url: String) {
     }
 }
 
-private sealed interface PreviewTarget {
-    data class RemoteUrl(val originalUrl: String, val resolvedUrl: String) : PreviewTarget
+internal sealed interface PreviewTarget {
+    data class RemoteUrl(val originalUrl: String, val resolvedUrl: String, val title: String = "") : PreviewTarget
     data class RemotePath(val path: String) : PreviewTarget
 }
 
@@ -163,17 +299,32 @@ private sealed interface PreviewState {
     data class Error(val message: String, val openUrl: String?) : PreviewState
 }
 
-/** Dialog listing terminal links (with localhost mapped to LAN/EasyTier) and detected media paths. */
+/** Dialog listing recent 18790 media, OSC-8 / screen links, and detected media paths. */
 @Composable
 internal fun EinkLinksAndMediaDialog(
     links: List<String>,
+    oscLinks: List<Pair<String, String>>,
     mediaPaths: List<String>,
+    initialRecent: List<RecentMediaItem>,
     hostUrl: String?,
     remoteFiles: RemoteFiles?,
     context: Context,
+    onRecentLoaded: (List<RecentMediaItem>) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var activePreview by remember { mutableStateOf<PreviewTarget?>(null) }
+    var recent by remember { mutableStateOf(initialRecent) }
+    var loadingRecent by remember { mutableStateOf(true) }
+
+    LaunchedEffect(hostUrl) {
+        loadingRecent = true
+        val fresh = fetchRecentMedia(hostUrl)
+        if (fresh.isNotEmpty()) {
+            recent = fresh
+            onRecentLoaded(fresh)
+        }
+        loadingRecent = false
+    }
 
     activePreview?.let { target ->
         EinkMediaPreviewDialog(
@@ -185,24 +336,81 @@ internal fun EinkLinksAndMediaDialog(
         return
     }
 
+    // Merge OSC-8 links and plain links, deduplicated by rewritten URL.
+    val mergedLinks = remember(links, oscLinks, hostUrl) {
+        val seen = LinkedHashSet<String>()
+        buildList {
+            for ((label, rawUrl) in oscLinks) {
+                val mapped = rewriteLocalPreviewUrl(rawUrl, hostUrl)
+                if (seen.add(mapped)) add(label to mapped)
+            }
+            for (rawUrl in links) {
+                val mapped = rewriteLocalPreviewUrl(rawUrl, hostUrl)
+                if (seen.add(mapped)) add(mapped.removePrefix("https://").removePrefix("http://") to mapped)
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("預覽媒體與連結") },
+        title = { Text("手機預覽媒體與連結") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (links.isNotEmpty()) {
-                    links.forEach { rawUrl ->
-                        val mappedUrl = remember(rawUrl, hostUrl) { rewriteLocalPreviewUrl(rawUrl, hostUrl) }
-                        val isRexPreview = rawUrl.contains(":18790/preview/") || mappedUrl.contains(":18790/preview/")
-                        val display = if (isRexPreview) {
-                            "Rex 媒體預覽 (${Uri.parse(mappedUrl).host}:${Uri.parse(mappedUrl).port})\n${mappedUrl.substringAfterLast('/')}"
-                        } else {
-                            mappedUrl.removePrefix("https://").removePrefix("http://")
+                if (recent.isNotEmpty()) {
+                    Text("最近媒體預覽（18790 內網 / EasyTier）", color = Rex.textFaint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    recent.forEach { item ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                activePreview = PreviewTarget.RemoteUrl(item.fullUrl, item.fullUrl, item.name)
+                            }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                if (item.type == "image") Icons.Outlined.Image else Icons.Outlined.PlayCircle,
+                                contentDescription = null,
+                                tint = Rex.text,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, color = Rex.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (item.folder.isNotBlank()) {
+                                    Text(item.folder, color = Rex.textFaint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    onDismiss()
+                                    openInBrowserTab(context, item.fullUrl)
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.OpenInNew, "新分頁打開", tint = Rex.textDim, modifier = Modifier.size(18.dp))
+                            }
                         }
+                    }
+                } else if (loadingRecent) {
+                    Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = Rex.accent, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在讀取最近媒體清單…", color = Rex.textDim, fontSize = 13.sp)
+                    }
+                }
+
+                if (recent.isNotEmpty() && mergedLinks.isNotEmpty()) {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Rex.divider)
+                }
+
+                if (mergedLinks.isNotEmpty()) {
+                    Text("終端連結（含隱藏超連結）", color = Rex.textFaint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    mergedLinks.forEach { (label, mappedUrl) ->
+                        val isRexPreview = mappedUrl.contains(":18790/preview/")
                         Row(
                             Modifier.fillMaxWidth().clickable {
                                 if (isRexPreview || looksLikeMediaUrl(mappedUrl)) {
-                                    activePreview = PreviewTarget.RemoteUrl(rawUrl, mappedUrl)
+                                    activePreview = PreviewTarget.RemoteUrl(mappedUrl, mappedUrl, label)
                                 } else {
                                     onDismiss()
                                     openInBrowserTab(context, mappedUrl)
@@ -218,7 +426,7 @@ internal fun EinkLinksAndMediaDialog(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                display,
+                                label,
                                 color = Rex.text,
                                 fontSize = 14.sp,
                                 maxLines = 2,
@@ -237,11 +445,13 @@ internal fun EinkLinksAndMediaDialog(
                         }
                     }
                 }
-                if (links.isNotEmpty() && mediaPaths.isNotEmpty()) {
+
+                if ((recent.isNotEmpty() || mergedLinks.isNotEmpty()) && mediaPaths.isNotEmpty()) {
                     HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Rex.divider)
                 }
+
                 if (mediaPaths.isNotEmpty()) {
-                    Text("終端裡的媒體檔案", color = Rex.textFaint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("終端裡的本機媒體檔案", color = Rex.textFaint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     mediaPaths.forEach { path ->
                         val name = path.substringAfterLast('/')
@@ -267,6 +477,14 @@ internal fun EinkLinksAndMediaDialog(
                         }
                     }
                 }
+
+                if (!loadingRecent && recent.isEmpty() && mergedLinks.isEmpty() && mediaPaths.isEmpty()) {
+                    Text(
+                        "目前沒有偵測到媒體或連結。\n如剛更新 rex_preview.py，請確認 Mac 端已重啟 18790 服務且手機與 Mac 在同一內網或 EasyTier。",
+                        color = Rex.textDim,
+                        fontSize = 13.sp,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("關閉") } },
@@ -280,7 +498,7 @@ private fun looksLikeMediaUrl(url: String): Boolean {
 }
 
 @Composable
-private fun EinkMediaPreviewDialog(
+internal fun EinkMediaPreviewDialog(
     target: PreviewTarget,
     remoteFiles: RemoteFiles?,
     context: Context,
@@ -291,7 +509,7 @@ private fun EinkMediaPreviewDialog(
     LaunchedEffect(target) {
         state = PreviewState.Loading
         state = when (target) {
-            is PreviewTarget.RemoteUrl -> loadPreviewUrl(target.resolvedUrl, context)
+            is PreviewTarget.RemoteUrl -> loadPreviewUrl(target.resolvedUrl, target.title, context)
             is PreviewTarget.RemotePath -> loadPreviewPath(target.path, remoteFiles, context)
         }
     }
@@ -303,7 +521,7 @@ private fun EinkMediaPreviewDialog(
                 is PreviewState.ImageReady -> s.title
                 is PreviewState.VideoReady -> s.title
                 else -> when (target) {
-                    is PreviewTarget.RemoteUrl -> target.resolvedUrl.substringAfterLast('/')
+                    is PreviewTarget.RemoteUrl -> target.title.ifBlank { target.resolvedUrl.substringAfterLast('/') }
                     is PreviewTarget.RemotePath -> target.path.substringAfterLast('/')
                 }
             }
@@ -444,7 +662,7 @@ internal fun EinkVideoPlayer(uri: Uri, onOpenExternal: (() -> Unit)?) {
     )
 }
 
-private suspend fun loadPreviewUrl(url: String, context: Context): PreviewState = withContext(Dispatchers.IO) {
+private suspend fun loadPreviewUrl(url: String, preferredTitle: String, context: Context): PreviewState = withContext(Dispatchers.IO) {
     try {
         val headReq = Request.Builder().url(url).head().build()
         val (finalUrl, contentType) = previewHttp.newCall(headReq).execute().use { resp ->
@@ -461,10 +679,14 @@ private suspend fun loadPreviewUrl(url: String, context: Context): PreviewState 
                     r.body?.bytes() ?: return@withContext PreviewState.Error("圖片內容為空", finalUrl)
                 }
                 val bmp = decodeEinkBitmap(bytes) ?: return@withContext PreviewState.Error("無法解碼此圖片格式", finalUrl)
-                PreviewState.ImageReady(bmp, "圖片預覽", finalUrl)
+                PreviewState.ImageReady(bmp, preferredTitle.ifBlank { "圖片預覽" }, finalUrl)
             }
             contentType.startsWith("video/") || contentType.startsWith("audio/") -> {
-                PreviewState.VideoReady(Uri.parse(finalUrl), if (contentType.startsWith("audio/")) "音訊播放" else "影片播放", finalUrl)
+                PreviewState.VideoReady(
+                    Uri.parse(finalUrl),
+                    preferredTitle.ifBlank { if (contentType.startsWith("audio/")) "音訊播放" else "影片播放" },
+                    finalUrl,
+                )
             }
             else -> {
                 openInBrowserTab(context, finalUrl)

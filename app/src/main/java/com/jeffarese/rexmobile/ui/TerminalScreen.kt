@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -266,7 +267,10 @@ private fun ActiveTerminal(
     var menu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var menuLinks by remember { mutableStateOf(emptyList<String>()) }
+    var menuOscLinks by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     var menuMediaPaths by remember { mutableStateOf(emptyList<String>()) }
+    var recentMedia by remember(conn.config.url) { mutableStateOf(emptyList<RecentMediaItem>()) }
+    var directPreview by remember { mutableStateOf<PreviewTarget?>(null) }
     var linksDialog by remember { mutableStateOf<List<String>?>(null) }
     var commandsSheet by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -400,6 +404,23 @@ private fun ActiveTerminal(
     val modifiers = remember(terminal) { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
     viewport.onTap = { if (directTyping) viewport.showKeyboard() }
+    LaunchedEffect(conn.config.url, blockId) {
+        val fresh = fetchRecentMedia(conn.config.url)
+        if (fresh.isNotEmpty()) recentMedia = fresh
+    }
+    DisposableEffect(viewport, terminal, recentMedia, conn.config.url) {
+        viewport.terminalView.setTapInterceptor { col, _, rowText ->
+            val osc = terminal?.capturedOscLinks().orEmpty()
+            val hit = matchTappedMedia(col, rowText, osc, recentMedia, conn.config.url)
+            if (hit != null) {
+                directPreview = hit
+                true
+            } else {
+                false
+            }
+        }
+        onDispose { viewport.terminalView.setTapInterceptor(null) }
+    }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> t.sendKey(key) } }
     LaunchedEffect(modifiers) {
@@ -541,6 +562,17 @@ private fun ActiveTerminal(
                         )
                     }
                 }
+                IconButton(
+                    onClick = {
+                        menuLinks = terminal?.let(::screenLinks).orEmpty()
+                        menuOscLinks = terminal?.capturedOscLinks().orEmpty()
+                        menuMediaPaths = terminal?.let(::screenMediaPaths).orEmpty()
+                        linksDialog = menuLinks
+                    },
+                    modifier = Modifier.width(42.dp),
+                ) {
+                    Icon(Icons.Outlined.PlayCircle, "預覽媒體", tint = Rex.textDim, modifier = Modifier.size(20.dp))
+                }
                 IconButton(onClick = ::openOverview, enabled = blockId != null, modifier = Modifier.width(42.dp)) {
                     Icon(Icons.Outlined.GridView, "All tabs", tint = Rex.textDim, modifier = Modifier.size(20.dp))
                 }
@@ -551,6 +583,7 @@ private fun ActiveTerminal(
                 Box {
                     DiscButton(Icons.Outlined.MoreVert, "More") {
                         menuLinks = terminal?.let(::screenLinks).orEmpty()
+                        menuOscLinks = terminal?.capturedOscLinks().orEmpty()
                         menuMediaPaths = terminal?.let(::screenMediaPaths).orEmpty()
                         menu = true
                     }
@@ -842,13 +875,24 @@ private fun ActiveTerminal(
             onDismiss = { output = null },
         )
     }
+    directPreview?.let { target ->
+        EinkMediaPreviewDialog(
+            target = target,
+            remoteFiles = remoteFiles,
+            context = context,
+            onClose = { directPreview = null },
+        )
+    }
     linksDialog?.let { links ->
         EinkLinksAndMediaDialog(
             links = links,
+            oscLinks = menuOscLinks,
             mediaPaths = menuMediaPaths,
+            initialRecent = recentMedia,
             hostUrl = conn.config.url,
             remoteFiles = remoteFiles,
             context = context,
+            onRecentLoaded = { recentMedia = it },
             onDismiss = { linksDialog = null },
         )
     }

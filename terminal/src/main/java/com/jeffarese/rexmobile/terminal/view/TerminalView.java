@@ -178,6 +178,23 @@ public final class TerminalView extends View {
 
     private static final String LOG_TAG = "TerminalView";
 
+    public interface TapInterceptor {
+        boolean onTapCell(int col, int row, String rowText);
+    }
+
+    private TapInterceptor mTapInterceptor;
+
+    public void setTapInterceptor(TapInterceptor interceptor) {
+        mTapInterceptor = interceptor;
+    }
+
+    private boolean tryInterceptTap(MotionEvent event) {
+        if (mTapInterceptor == null || mEmulator == null) return false;
+        int[] cr = getColumnAndRow(event, true);
+        String line = mEmulator.getScreen().getSelectedText(0, cr[1], mEmulator.mColumns, cr[1], true, false);
+        return line != null && !line.isEmpty() && mTapInterceptor.onTapCell(cr[0], cr[1], line);
+    }
+
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
@@ -187,6 +204,7 @@ public final class TerminalView extends View {
                 mScrollRemainder = 0.0f;
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText()
                     && !mScrolledWithFinger && !mTouchStoppedScroll) {
+                    if (tryInterceptTap(event)) return true;
                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
                     // for zooming.
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, true);
@@ -219,6 +237,7 @@ public final class TerminalView extends View {
                     stopTextSelectionMode();
                     return true;
                 }
+                if (!mEmulator.isMouseTrackingActive() && tryInterceptTap(event)) return true;
                 requestFocus();
                 mClient.onSingleTapUp(event);
                 return true;
