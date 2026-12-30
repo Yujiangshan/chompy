@@ -9,6 +9,8 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    outputs:
+      synced: ${{ steps.merge.outputs.synced }}
     steps:
       - name: Checkout eink branch
         uses: actions/checkout@v4
@@ -16,7 +18,8 @@ jobs:
           ref: eink
           fetch-depth: 0
 
-      - name: Merge upstream jeffarese/chompy main
+      - name: Merge upstream jeffarese/chompy main and auto-bump version
+        id: merge
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -24,7 +27,56 @@ jobs:
           git fetch upstream main
           if git merge-base --is-ancestor upstream/main HEAD; then
             echo "Already up to date with upstream/main."
+            echo "synced=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          UPSTREAM_GRADLE=$(git show upstream/main:app/build.gradle.kts)
           git merge --no-edit -X ours upstream/main
+
+          # Keep themes.json identical to upstream (eink-pure is injected at build time)
+          git checkout upstream/main -- app/src/main/assets/themes.json
+
+          python3 - "$UPSTREAM_GRADLE" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          up_text = sys.argv[1]
+          p = Path("app/build.gradle.kts")
+          cur_text = p.read_text(encoding="utf-8")
+
+          up_code = int(re.search(r"versionCode\s*=\s*(\d+)", up_text).group(1))
+          up_name = re.search(r'versionName\s*=\s*"([^"]+)"', up_text).group(1).split("-")[0]
+
+          cur_code = int(re.search(r"versionCode\s*=\s*(\d+)", cur_text).group(1))
+          cur_name = re.search(r'versionName\s*=\s*"([^"]+)"', cur_text).group(1)
+
+          new_code = max(cur_code, up_code) + 1
+          cur_parts = [int(x) for x in cur_name.split(".") if x.isdigit()]
+          up_parts = [int(x) for x in up_name.split(".") if x.isdigit()]
+
+          if up_parts[:3] > cur_parts[:3]:
+              new_name = f"{'.'.join(map(str, up_parts[:3]))}.1"
+          else:
+              patch = (cur_parts[3] + 1) if len(cur_parts) >= 4 else 1
+              base = cur_parts[:3] if len(cur_parts) >= 3 else up_parts[:3]
+              new_name = f"{'.'.join(map(str, base))}.{patch}"
+
+          updated = re.sub(r"versionCode\s*=\s*\d+", f"versionCode = {new_code}", cur_text, count=1)
+          updated = re.sub(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', updated, count=1)
+          p.write_text(updated, encoding="utf-8")
+          print(f"Bumped version: {cur_code}/{cur_name} -> {new_code}/{new_name} (upstream {up_code}/{up_name})")
+          PY
+
+          git add app/build.gradle.kts app/src/main/assets/themes.json
+          if ! git diff --cached --quiet; then
+            git commit --amend --no-edit
+          fi
           git push origin eink
+          echo "synced=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.synced == 'true'
+    uses: ./.github/workflows/build-eink.yml
+    secrets: inherit
