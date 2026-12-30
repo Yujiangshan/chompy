@@ -63,6 +63,8 @@ public final class TerminalView extends View {
 
     /** The height the terminal's rows are counted for, or 0 for the view's own. See {@link #setSizingHeight(int)}. */
     private int mSizingHeight;
+    /** Extra bottom rows kept below the visible edge when the bottom bar is folded (hiding CLI input/status footer). */
+    private int mHiddenBottomRows;
     /** While the view is too short for the screen: the rows down to the last one in use, which should show. */
     private int mLiftRows = Integer.MAX_VALUE;
     /** The row of a visible cursor, which should show too, or MAX_VALUE without one. */
@@ -1317,10 +1319,23 @@ public final class TerminalView extends View {
         updateLift();
     }
 
+    /** Grow the remote terminal by {@code rows} extra rows kept below the visible edge (for hiding CLI footers). */
+    public void setHiddenBottomRows(int rows) {
+        int clamped = Math.max(0, Math.min(rows, 8));
+        if (clamped == mHiddenBottomRows) return;
+        mHiddenBottomRows = clamped;
+        updateSize();
+        updateLift();
+        invalidate();
+    }
+
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
         int viewWidth = getWidth();
-        int viewHeight = mSizingHeight > 0 ? mSizingHeight : getHeight();
+        int baseHeight = mSizingHeight > 0 ? mSizingHeight : getHeight();
+        int extraHeight = (mHiddenBottomRows > 0 && mRenderer != null && mRenderer.mFontLineSpacing > 0)
+            ? mHiddenBottomRows * mRenderer.mFontLineSpacing : 0;
+        int viewHeight = baseHeight + extraHeight;
         if (viewWidth == 0 || getHeight() == 0 || mTermSession == null) return;
         // A font that hasn't measured yet has no size to divide by.
         if (mRenderer.mFontWidth <= 0 || mRenderer.mFontLineSpacing <= 0) return;
@@ -1423,6 +1438,7 @@ public final class TerminalView extends View {
      * comes and goes the tabs above are away, and the text shouldn't move up into their place and back.
      */
     public int getBottomLiftPixels() {
+        if (mHiddenBottomRows > 0 && (mSizingHeight == 0 || getHeight() >= mSizingHeight)) return 0;
         if (mSizingHeight > 0 && getHeight() > mSizingHeight) return mSizingHeight - getHeight();
         int over = rowsOverflowPixels();
         if (over <= 0) return 0;

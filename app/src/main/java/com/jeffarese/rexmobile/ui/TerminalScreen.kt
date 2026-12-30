@@ -457,6 +457,8 @@ private fun ActiveTerminal(
     var scrolledBack by remember { mutableStateOf(false) }
     viewport.onScrollbackChanged = { scrolledBack = it > 0 }
     LaunchedEffect(terminal) { scrolledBack = false }
+    // Remember the CLI's bottom input/status footer height while collapsed so the PTY size never jitters.
+    var hiddenCliRows by remember(blockId) { mutableIntStateOf(0) }
 
     val controls = remember(terminal) { TerminalControls(ScreenSink(viewport, terminal), modifiers) }
     val commandsOverlay = remember { CommandsOverlay() }
@@ -512,6 +514,25 @@ private fun ActiveTerminal(
         else -> null
     }
     val agentPane = Agent.from(program) != null || isCodex || isClaude || meta?.statuses?.isNotEmpty() == true
+    val hasBlockingUi = info.value.prompt != null || info.value.survey != null || info.value.picker != null
+    LaunchedEffect(footerCollapsed, phoneMode, hasBlockingUi, terminal, agentPane, syncing, live, info.value.footerModel, info.value.claudeMode, info.value.codexEffort) {
+        if (!footerCollapsed || !phoneMode || hasBlockingUi) {
+            hiddenCliRows = 0
+        } else if (hiddenCliRows == 0 && terminal != null && !syncing) {
+            val detected = detectCliFooterRows(terminal, agentPane)
+            if (detected > 0) {
+                hiddenCliRows = detected
+            } else {
+                delay(350)
+                val retry = detectCliFooterRows(terminal, agentPane)
+                if (retry > 0) hiddenCliRows = retry
+            }
+        }
+    }
+    DisposableEffect(viewport, hiddenCliRows) {
+        viewport.terminalView.setHiddenBottomRows(hiddenCliRows)
+        onDispose { viewport.terminalView.setHiddenBottomRows(0) }
+    }
 
     Box(Modifier.fillMaxSize().onGloballyPositioned { placed[0] = it }) {
         TerminalColumn(overview, touched) {
