@@ -263,6 +263,7 @@ private fun ActiveTerminal(
     val settings = model.settings
     val phoneMode by settings.phoneMode.flow.collectAsState()
     val headerCollapsed by settings.terminalHeaderCollapsed.flow.collectAsState()
+    val footerCollapsed by settings.terminalFooterCollapsed.flow.collectAsState()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -607,6 +608,19 @@ private fun ActiveTerminal(
                             trailingIcon = { if (phoneMode) Icon(Icons.Outlined.Check, "On", tint = Rex.accent) },
                             onClick = { menu = false; settings.phoneMode.value = !phoneMode },
                         )
+                        DropdownMenuItem(
+                            text = { Text("收起底部輸入欄") },
+                            trailingIcon = { if (footerCollapsed) Icon(Icons.Outlined.Check, "On", tint = Rex.accent) },
+                            onClick = {
+                                menu = false
+                                val next = !footerCollapsed
+                                settings.terminalFooterCollapsed.value = next
+                                if (next) {
+                                    focusManager.clearFocus()
+                                    viewport.hideKeyboard()
+                                }
+                            },
+                        )
                         if (!phoneMode) DropdownMenuItem(text = { Text("Reset zoom") }, onClick = { menu = false; viewport.resetZoom() })
                         if (menuLinks.isNotEmpty() || menuMediaPaths.isNotEmpty()) DropdownMenuItem(text = { Text("預覽媒體 / 連結…") }, onClick = {
                             menu = false
@@ -769,36 +783,49 @@ private fun ActiveTerminal(
 
             // Input
             val inputPane = blockId?.let { PaneId(conn.id, it) }
-            InputPanel(
-                pane = inputPane,
-                model = model,
-                controls = controls,
-                info = info,
-                isClaude = isClaude,
-                isCodex = isCodex,
-                program = program,
-                hasActivity = meta?.hasAgentTurn == true,
-                agentBlocked = status?.state == "blocked",
-                working = working,
-                directTyping = directTyping,
-                hint = when {
-                    noteInBox -> "Ask Claude about the note…"
-                    agentPane -> "Message ${displayProgram(meta).ifBlank { "the agent" }}…"
-                    else -> "Run a command…"
-                },
-                onPaste = {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
-                },
-                onToggleTyping = { directTyping = !directTyping },
-                overlay = commandsOverlay,
-                waiting = waiting,
-                shell = !agentPane && !isClaude,
-                composerFocus = composerFocus,
-                onTyped = touched,
-                directTyped = directTyped,
-                attachments = attachments,
-            )
+            if (footerCollapsed) {
+                CollapsedFooter(
+                    draft = inputPane?.let { model.drafts[it] }.orEmpty(),
+                    working = working,
+                    onExpand = { settings.terminalFooterCollapsed.value = false },
+                )
+            } else {
+                InputPanel(
+                    pane = inputPane,
+                    model = model,
+                    controls = controls,
+                    info = info,
+                    isClaude = isClaude,
+                    isCodex = isCodex,
+                    program = program,
+                    hasActivity = meta?.hasAgentTurn == true,
+                    agentBlocked = status?.state == "blocked",
+                    working = working,
+                    directTyping = directTyping,
+                    hint = when {
+                        noteInBox -> "Ask Claude about the note…"
+                        agentPane -> "Message ${displayProgram(meta).ifBlank { "the agent" }}…"
+                        else -> "Run a command…"
+                    },
+                    onPaste = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
+                    },
+                    onToggleTyping = { directTyping = !directTyping },
+                    overlay = commandsOverlay,
+                    waiting = waiting,
+                    shell = !agentPane && !isClaude,
+                    composerFocus = composerFocus,
+                    onTyped = touched,
+                    directTyped = directTyped,
+                    attachments = attachments,
+                    onCollapse = {
+                        focusManager.clearFocus()
+                        viewport.hideKeyboard()
+                        settings.terminalFooterCollapsed.value = true
+                    },
+                )
+            }
         }
         if (overview && blockId != null) {
             val hosts by model.hostStates.collectAsState()
@@ -1211,6 +1238,7 @@ internal fun InputPanel(
     program: String = "",
     hasActivity: Boolean = false,
     agentBlocked: Boolean = false,
+    onCollapse: (() -> Unit)? = null,
 ) = key(pane) {
     // Recreate the editor as well as the saved draft. A focused input field can otherwise
     // retain text or deliver a pending edit to the newly selected pane.
@@ -1348,6 +1376,7 @@ internal fun InputPanel(
 
     Column(Modifier.fillMaxWidth().background(Rex.surface).imePadding().navigationBarsPadding()) {
         HorizontalDivider(thickness = 0.5.dp, color = Rex.divider)
+        if (onCollapse != null && rise < 0.05f) FooterCollapseHandle(onCollapse)
         RisingComposer(rise, bar = {
             if (suggestions != null && !suggestionsOver) {
                 SlashSuggestions(suggestions, sendEnabled = sendEnabled, expanded = commandsShown, onExpand = toggleCommands, onPick = ::pick)
@@ -1416,7 +1445,7 @@ internal fun InputPanel(
                     }, onDismiss = { picker = null })
                 } else key(controls, agent) { AgentSelector(agent, effort, info, controls) { picker = null } }
             }
-            Box(Modifier.swipesVertically(onUp = { raise(true) }, onDown = { raised = false })) {
+            Box(Modifier.swipesVertically(onUp = { raise(true) }, onDown = { if (raised) raised = false else onCollapse?.invoke() })) {
                 KeyBar(
                     agentActions = actions,
                     showActions = !started,

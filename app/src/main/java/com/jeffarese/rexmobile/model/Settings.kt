@@ -56,6 +56,9 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     /** The terminal's top bar folded to one thin line, giving the terminal its room. */
     val terminalHeaderCollapsed = bool(TERMINAL_HEADER_COLLAPSED, false)
 
+    /** The terminal's bottom input panel folded to one thin line, giving maximum reading room on E-Ink. */
+    val terminalFooterCollapsed = bool(TERMINAL_FOOTER_COLLAPSED, false)
+
     /** Claude's strip of mode, effort and commands shown over the key bar; hidden until the key bar's button shows it. */
     val claudeStripShown = bool(CLAUDE_STRIP_SHOWN, false)
 
@@ -207,6 +210,7 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
         const val TEXT_SIZE = "phone_text_px"
         const val PHONE_MODE = "phone_mode"
         const val TERMINAL_HEADER_COLLAPSED = "terminal_header_collapsed"
+        const val TERMINAL_FOOTER_COLLAPSED = "terminal_footer_collapsed"
         const val CLAUDE_STRIP_SHOWN = "claude_strip_shown"
         const val KEEP_SCREEN_ON = "keep_screen_on"
         const val HAPTICS = "haptics"
