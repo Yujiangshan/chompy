@@ -120,6 +120,7 @@ Run the optional mock bridge test with Node 24 on the path and `HERDR_ACP_ROOT` 
 - **The eye** on Home shows only agents: everything that runs one, with what is done last. Tap it again for all sessions.
 - **Pinch in** on a terminal, or tap the grid in its header, to see the session's tabs as pictures. Swipe sideways for the other sessions. A smaller pinch still changes the text size.
 - **Swipe a terminal sideways** for the next pane. A long pull past the last pane adds one.
+- **The keyboard button** on the key bar types straight into the terminal, and a tap on the terminal brings the keyboard back. To keep it closed until you press that button, turn on **Open keyboard manually** in Settings, under Terminal.
 - **Swipe up on the key bar**, or tap the arrows in the message box, for a taller box over the terminal. Sending, Back or a swipe down makes it small again and keeps an unsent draft.
 
 ## Terminal shortcuts

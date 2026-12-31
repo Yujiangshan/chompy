@@ -262,6 +262,7 @@ private fun ActiveTerminal(
     val settings = model.settings
     val phoneMode by settings.phoneMode.flow.collectAsState()
     val headerCollapsed by settings.terminalHeaderCollapsed.flow.collectAsState()
+    val manualKeyboard by settings.openKeyboardManually.flow.collectAsState()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -398,7 +399,7 @@ private fun ActiveTerminal(
 
     val modifiers = remember(terminal) { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
-    viewport.onTap = { if (directTyping) viewport.showKeyboard() }
+    viewport.onTap = { if (directTyping && !manualKeyboard) viewport.showKeyboard() }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> t.sendKey(key) } }
     LaunchedEffect(modifiers) {
@@ -411,11 +412,14 @@ private fun ActiveTerminal(
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // Whether direct typing was on the last time it changed, so turning it off can be told from opening a tab.
-    val typingBefore = remember { booleanArrayOf(false) }
+    val typingBefore = remember { booleanArrayOf(directTyping) }
     LaunchedEffect(directTyping, terminal) {
         val leaving = typingBefore[0] && !directTyping
+        val entering = !typingBefore[0] && directTyping
         typingBefore[0] = directTyping
         when {
+            // Another pane leaves the keyboard as it was when only its button opens it.
+            directTyping && manualKeyboard && !entering -> viewport.terminalView.requestFocus()
             directTyping -> {
                 delay(50)
                 viewport.showKeyboard()
@@ -469,6 +473,7 @@ private fun ActiveTerminal(
     viewport.onTyped = { touched(); directTyped.tryEmit(Unit) }
     // While typing, the tabs give their room to the terminal.
     val imeVisible = WindowInsets.isImeVisible
+    val hardwareKeyboard = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
     TerminalViewportEffects(viewport, settings, working, lastTouch, imeVisible)
     // In landscape the header, tabs and panes would leave the terminal a few rows: the header folds
     // there whatever the setting says, and a tap unfolds it for a while without changing the setting.
@@ -756,6 +761,8 @@ private fun ActiveTerminal(
                     cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
                 },
                 onToggleTyping = { directTyping = !directTyping },
+                // With a hardware keyboard there may be none to open, so the button still goes back to the message box.
+                onOpenKeyboard = if (directTyping && manualKeyboard && !imeVisible && !hardwareKeyboard) viewport::showKeyboard else null,
                 overlay = commandsOverlay,
                 waiting = waiting,
                 shell = !agentPane && !isClaude,
@@ -1130,6 +1137,8 @@ internal class CommandsOverlay {
  *   dimmed and inert, and the message box keeps its text. Null when input goes through.
  * @param shell the pane runs a shell, so the keyboard leaves case and spelling alone.
  * @param composerFocus focuses the message box, as when leaving direct typing.
+ * @param onOpenKeyboard opens the keyboard from its button while direct typing goes on with it closed.
+ *   Null when the button switches between direct typing and the message box.
  * @param onTyped is told of each change to the message box, as the user being there.
  * @param attachments sends photos, files and a copied image to the terminal's machine, from the
  *   paper clip beside the message box. Null shows no paper clip.
@@ -1146,6 +1155,7 @@ internal fun InputPanel(
     hint: String,
     onPaste: () -> Unit,
     onToggleTyping: () -> Unit,
+    onOpenKeyboard: (() -> Unit)? = null,
     overlay: CommandsOverlay? = null,
     waiting: String? = null,
     shell: Boolean = false,
@@ -1367,6 +1377,7 @@ internal fun InputPanel(
                     agentActions = actions,
                     showActions = !started,
                     controls = controls, directTyping = directTyping, onPaste = onPaste, onToggleTyping = onToggleTyping,
+                    onOpenKeyboard = onOpenKeyboard,
                     profile = when {
                         !adaptive || shell -> KeyProfile.TERMINAL
                         isCodex -> KeyProfile.CODEX

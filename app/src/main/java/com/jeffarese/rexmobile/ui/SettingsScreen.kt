@@ -202,6 +202,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
     val hosts by model.hostStore.hosts.collectAsState()
     val textPx by settings.textSizePx.flow.collectAsState()
     val phoneMode by settings.phoneMode.flow.collectAsState()
+    val manualKeyboard by settings.openKeyboardManually.flow.collectAsState()
     val keepScreenOn by settings.keepScreenOn.flow.collectAsState()
     val haptics by settings.haptics.flow.collectAsState()
     val lagNote by settings.scrollLagNote.flow.collectAsState()
@@ -296,6 +297,12 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                         "Fit to this phone", if (phoneMode) "Terminals resize to this screen" else "Terminals keep the desktop's size; pinch to zoom",
                         phoneMode,
                     ) { settings.phoneMode.value = it }
+                    Divider()
+                    SwitchRow(
+                        "Open keyboard manually",
+                        "Typing straight into a terminal, a tap or another pane leaves the keyboard closed. Open it from the key bar's keyboard button.",
+                        manualKeyboard,
+                    ) { settings.openKeyboardManually.value = it }
                     Divider()
                     ChoiceRow(
                         "Keep the screen on", keepScreenOn, KeepScreenOn.entries,
