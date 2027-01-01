@@ -39,8 +39,8 @@ android {
         applicationId = "com.jeffarese.chompy.eink"
         minSdk = 26
         targetSdk = 36
-        versionCode = 78
-        versionName = "0.5.20.10"
+        versionCode = 79
+        versionName = "0.5.20.11"
         buildConfigField("String", "DEFAULT_HOSTS", "\"${defaultHosts.replace("\"", "")}\"")
         // Only release builds update themselves: others are signed with another key, so couldn't.
         buildConfigField("String", "UPDATE_REPO", "\"\"")
@@ -176,6 +176,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // E-Ink preview only.
+    val media3 = "1.11.2"
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-ui:$media3")
     // Scans a pairing code without the camera permission: Play services draws the scanner.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     constraints {

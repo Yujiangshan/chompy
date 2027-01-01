@@ -5,11 +5,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,7 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -54,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -62,13 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jeffarese.rexmobile.rex.RemoteFiles
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -83,7 +74,8 @@ private val MEDIA_PATH_CONT = Regex("""^[^\s<>"'`()\[\]─-╿]+""")
 private val MEDIA_INDENT = charArrayOf(' ', '\t', '│', '⎿')
 
 private val EINK_IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
-internal val EINK_AV_EXTS = setOf("mp4", "mov", "webm", "mkv", "mp3", "wav", "m4a", "aac", "ogg", "flac")
+internal val EINK_VIDEO_EXTS = setOf("mp4", "mov", "webm", "mkv")
+internal val EINK_AV_EXTS = EINK_VIDEO_EXTS + setOf("mp3", "wav", "m4a", "aac", "ogg", "flac")
 
 private const val STUDIO_LAN_MEDIA_HOST = "192.168.50.67"
 
@@ -214,7 +206,7 @@ private sealed interface PreviewState {
     data object Loading : PreviewState
     data class Browser(val url: String) : PreviewState
     data class ImageReady(val bitmap: Bitmap, val title: String, val openUrl: String?) : PreviewState
-    data class VideoReady(val uri: Uri, val title: String, val openUrl: String?) : PreviewState
+    data class VideoReady(val uri: Uri, val title: String, val openUrl: String?, val video: Boolean) : PreviewState
     data class Error(val message: String, val openUrl: String?) : PreviewState
 }
 
@@ -443,6 +435,15 @@ internal fun EinkMediaPreviewDialog(
         return
     }
 
+    var browserMissing by remember(target) { mutableStateOf(false) }
+    fun openExternal(url: String) {
+        if (openInBrowserTab(context, url)) {
+            // Drop the native player so returning from a tab cannot start a second audio stream.
+            if (state is PreviewState.VideoReady || state is PreviewState.Loading) onClose()
+        } else {
+            browserMissing = true
+        }
+    }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BackHandler(onBack = onClose)
         Column(Modifier.fillMaxSize().background(Rex.bg).statusBarsPadding()) {
@@ -478,13 +479,14 @@ internal fun EinkMediaPreviewDialog(
                     modifier = Modifier.weight(1f),
                 )
                 if (openUrl != null) {
-                    TextButton(onClick = { openInBrowserTab(context, openUrl) }) {
+                    TextButton(onClick = { openExternal(openUrl) }) {
                         Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, tint = Rex.text, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("新分頁", color = Rex.text, fontSize = 13.sp)
                     }
                 }
             }
+            if (browserMissing) Text("找不到可開啟連結的手機瀏覽器。", color = Rex.text)
             HorizontalDivider(color = Rex.divider)
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when (val s = state) {
@@ -492,7 +494,8 @@ internal fun EinkMediaPreviewDialog(
                     is PreviewState.ImageReady -> EinkZoomableImage(s.bitmap, s.title)
                     is PreviewState.VideoReady -> EinkVideoPlayer(
                         uri = s.uri,
-                        onOpenExternal = s.openUrl?.let { url -> { openInBrowserTab(context, url) } },
+                        video = s.video,
+                        onOpenExternal = s.openUrl?.let { url -> { openExternal(url) } },
                     )
                     is PreviewState.Error -> Column(
                         Modifier.padding(24.dp),
@@ -502,7 +505,7 @@ internal fun EinkMediaPreviewDialog(
                         Text(s.message, color = Rex.text, fontSize = 14.sp)
                         TextButton(onClick = { retry++ }) { Text("在手機重試") }
                         if (s.openUrl != null) {
-                            TextButton(onClick = { openInBrowserTab(context, s.openUrl) }) {
+                            TextButton(onClick = { openExternal(s.openUrl) }) {
                                 Text("改用瀏覽器新分頁打開", color = Rex.text, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -535,85 +538,6 @@ internal fun EinkZoomableImage(bitmap: Bitmap, name: String) {
     }
 }
 
-@Composable
-internal fun EinkVideoPlayer(uri: Uri, onOpenExternal: (() -> Unit)?) {
-    var attempt by remember(uri) { mutableStateOf(0) }
-    var prepared by remember(uri, attempt) { mutableStateOf(false) }
-    var errorMsg by remember(uri, attempt) { mutableStateOf<String?>(null) }
-    val network = uri.scheme == "http" || uri.scheme == "https"
-    if (network && !prepared && errorMsg == null) {
-        LaunchedEffect(uri, attempt) {
-            delay(12_000)
-            errorMsg = "載入逾時，請檢查手機網路。"
-        }
-    }
-    if (errorMsg != null && network && !prepared && attempt < 2) {
-        LaunchedEffect(uri, attempt) {
-            delay(600L * (attempt + 1))
-            attempt++
-        }
-        Text("正在重新連線（${attempt + 1}/2）…", color = Rex.text)
-        return
-    }
-    if (errorMsg != null) {
-        Column(
-            Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(errorMsg!!, color = Rex.text, fontSize = 14.sp)
-            TextButton(onClick = { attempt = 0; errorMsg = null; prepared = false }) {
-                Text("在手機重試")
-            }
-            if (onOpenExternal != null) {
-                TextButton(onClick = onOpenExternal) {
-                    Text("改用系統瀏覽器／播放器打開", color = Rex.text, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        return
-    }
-
-    key(uri, attempt) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize().background(Color.Black),
-            factory = { ctx ->
-                FrameLayout(ctx).apply {
-                    val video = VideoView(ctx).apply {
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            Gravity.CENTER,
-                        )
-                        val controller = MediaController(ctx)
-                        controller.setAnchorView(this)
-                        setMediaController(controller)
-                        setOnPreparedListener {
-                            prepared = true
-                            start()
-                            controller.show(3000)
-                        }
-                        setOnErrorListener { _, what, extra ->
-                            errorMsg = "手機播放器無法播放此媒體（$what/$extra）"
-                            true
-                        }
-                        setVideoURI(uri)
-                    }
-                    addView(video)
-                }
-            },
-            onRelease = { frame ->
-                (frame.getChildAt(0) as? VideoView)?.apply {
-                    setOnPreparedListener(null)
-                    setOnErrorListener(null)
-                    stopPlayback()
-                }
-            },
-            update = { },
-        )
-    }
-}
-
 private suspend fun loadPreviewUrl(url: String, preferredTitle: String): PreviewState = withContext(Dispatchers.IO) {
     try {
         val headReq = Request.Builder().url(url).head().build()
@@ -638,6 +562,7 @@ private suspend fun loadPreviewUrl(url: String, preferredTitle: String): Preview
                     Uri.parse(finalUrl),
                     preferredTitle.ifBlank { if (contentType.startsWith("audio/")) "音訊播放" else "影片播放" },
                     finalUrl,
+                    video = contentType.startsWith("video/"),
                 )
             }
             contentType.startsWith("text/html") -> PreviewState.Browser(url)
@@ -664,7 +589,7 @@ private suspend fun loadPreviewPath(path: String, remoteFiles: RemoteFiles?, con
             val dir = File(context.cacheDir, "eink_media").apply { mkdirs() }
             val out = File(dir, "media_${path.hashCode()}.$ext")
             out.writeBytes(f.bytes)
-            PreviewState.VideoReady(Uri.fromFile(out), name, null)
+            PreviewState.VideoReady(Uri.fromFile(out), name, null, video = ext in EINK_VIDEO_EXTS)
         }
     } catch (e: Exception) {
         PreviewState.Error("讀取遠端媒體失敗：${e.message ?: "未知錯誤"}", null)

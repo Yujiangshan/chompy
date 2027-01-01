@@ -62,8 +62,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Test E-Ink media tap routing
-        run: ./gradlew :app:testDebugUnitTest --tests '*EinkMediaTapTest' --no-daemon
+      - name: Test E-Ink preview links and playback timeouts
+        run: ./gradlew :app:testDebugUnitTest --tests '*EinkMediaTapTest' --tests '*EinkPlaybackWatchTest' --no-daemon
 
       - name: Build Release APK
         run: ./gradlew :app:assembleRelease --no-daemon
@@ -102,6 +102,6 @@ jobs:
           - Pure black-on-white E-Ink Pure theme (#FFFFFF / #000000, 21:1 contrast)
           - Auto high-contrast guard & soft light-gray bubbles (#E8E8E8) for dark-mode CLIs (Codex / Claude / agy)
           - 手機優先開啟影音、圖片和 HTML。缺少連結時重新查詢最近檔案，同名時可選資料夾
-          - 內建播放器起播失敗時自動重試，支援手動重連
+          - 內建 Media3 ExoPlayer，支援串流緩衝、首幀逾時重試、停滯續播和瀏覽器備援
           - 保留墨水屏底欄摺疊，整合上游中日韓輸入和手動開啟鍵盤設定
           - Persistent release signature for seamless in-place & in-app self-updates"
