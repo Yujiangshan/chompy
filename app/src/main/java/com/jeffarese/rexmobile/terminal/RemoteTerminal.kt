@@ -156,9 +156,14 @@ class RemoteTerminal(
     private val oscLinksMap = LinkedHashMap<String, String>()
     private var oscCarry = ""
 
-    fun capturedOscLinks(): List<Pair<String, String>> = synchronized(oscLinkLock) {
-        oscLinksMap.entries.map { it.value to it.key }.asReversed()
+    fun capturedOscLinks(includeFiles: Boolean = false): List<Pair<String, String>> = synchronized(oscLinkLock) {
+        oscLinksMap.entries.filter { includeFiles || !it.key.startsWith("file:", true) }
+            .map { it.value to it.key }.asReversed()
     }
+
+    // A restored terminal snapshot may only contain styled cells. On a link
+    // tap, recover the OSC targets from Rex's formatted view of this block.
+    internal suspend fun previewScreen(): String = readScreen(_remoteSize.value?.columns).takeLast(64 * 1024)
 
     private fun scanOsc8(bytes: ByteArray, offset: Int, length: Int) {
         if (length <= 0) return
@@ -202,8 +207,8 @@ class RemoteTerminal(
                 }
             }
             val url = chunk.substring(semi2 + 1, urlEnd).trim()
-            if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
-                val close = chunk.indexOf("\u001b]8;", labelStart)
+            if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) || url.startsWith("file:/", true)) {
+                val close = chunk.indexOfAny(listOf("\u001b]8;", "\u001b[0m", "\r", "\n"), labelStart)
                 if (close < 0) {
                     oscCarry = chunk.substring(start).take(2048)
                     break
@@ -220,7 +225,7 @@ class RemoteTerminal(
                         oscLinksMap.remove(first)
                     }
                 }
-                i = close + 4
+                i = close
             } else {
                 i = labelStart
             }

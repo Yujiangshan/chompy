@@ -911,7 +911,7 @@ private fun ActiveTerminal(
             onDismiss = { output = null },
         )
     }
-    EinkTerminalPreview(viewport, terminal, conn.config.url, remoteFiles) { recentMedia = it }
+    EinkTerminalPreview(viewport, terminal, conn.config.url, remoteFiles, isCodex) { recentMedia = it }
     linksDialog?.let { links ->
         EinkLinksAndMediaDialog(
             links = links,

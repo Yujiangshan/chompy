@@ -23,10 +23,12 @@ import com.jeffarese.rexmobile.rex.RemoteFiles
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import kotlinx.coroutines.withTimeoutOrNull
 
 // A terminal snapshot can contain just the filename. Claim that tap synchronously,
 // before TerminalView sends mouse-down to the remote program. Resolve it afterwards.
-internal data class MediaTap(val text: String, val index: Int) {
+internal data class MediaTap(val text: String, val index: Int, val underlined: Boolean = false) {
     private fun hits(range: IntRange) = index in range
 
     fun containsLabel(label: String): Boolean {
@@ -74,15 +76,39 @@ internal fun readTap(emu: TerminalEmulator?, col: Int, row: Int, line: String): 
     while (last < minOf(emu.mRows - 1, row + 6) && screen.getLineWrap(last)) last++
     fun rows(start: Int, end: Int) = screen.getSelectedText(0, start, emu.mColumns, end, true, false)
     val before = if (first < row) rows(first, row - 1) else ""
-    return MediaTap(before + rows(row, last), before.length + offset)
+    val effect = TextStyle.decodeEffect(screen.getStyleAt(row, col))
+    return MediaTap(before + rows(row, last), before.length + offset, TextStyle.decodeUnderlineStyle(effect) != 0)
 }
 
 internal fun MediaTap.links(osc: List<Pair<String, String>>, host: String?): List<PreviewTarget.RemoteUrl> {
     visibleUrl()?.let { return listOf(PreviewTarget.RemoteUrl(it, rewriteLocalPreviewUrl(it, host))) }
     return osc.filter { (label, url) ->
-        containsLabel(label) && (PREVIEW_URL_IN_LINE.matches(url) || looksLikeMediaUrl(url))
+        containsLabel(label) && (PREVIEW_URL_IN_LINE.matches(url) ||
+            ((url.startsWith("http://") || url.startsWith("https://")) && looksLikeMediaUrl(url)))
     }.map { (label, url) -> PreviewTarget.RemoteUrl(url, rewriteLocalPreviewUrl(url, host), label) }
         .distinctBy { it.resolvedUrl }
+}
+
+internal fun MediaTap.intercept(
+    osc: List<Pair<String, String>>,
+    host: String?,
+    isCodex: Boolean,
+    open: (PreviewTarget) -> Unit,
+    lookup: () -> Unit,
+): Boolean {
+    val links = links(osc, host)
+    val path = path()
+    when {
+        fileHints(osc).isNotEmpty() -> lookup()
+        links.size == 1 -> open(links.single())
+        path != null -> open(PreviewTarget.RemotePath(path))
+        links.isNotEmpty() || looksLikeFile() -> lookup()
+        // A known ordinary web link or source file keeps the terminal's normal behavior.
+        osc.any { (label, _) -> containsLabel(label) } -> return false
+        isCodex && underlined -> lookup()
+        else -> return false
+    }
+    return true
 }
 
 @Composable
@@ -91,24 +117,21 @@ internal fun EinkTerminalPreview(
     terminal: RemoteTerminal?,
     host: String,
     files: RemoteFiles?,
+    isCodex: Boolean,
     onRecent: (List<RecentMediaItem>) -> Unit,
 ) {
     var pending by remember(terminal, host) { mutableStateOf<MediaTap?>(null) }
     var target by remember(terminal, host) { mutableStateOf<PreviewTarget?>(null) }
-    DisposableEffect(viewport, terminal, host) {
-        viewport.terminalView.setTapInterceptor { col, row, line ->
+    DisposableEffect(viewport, terminal, host, isCodex) {
+        viewport.terminalView.installPreviewClicks { col, row, line ->
             val tap = readTap(viewport.terminalView.mEmulator, col, row, line)
-            val links = tap.links(terminal?.capturedOscLinks().orEmpty(), host)
-            val path = tap.path()
-            when {
-                links.size == 1 -> target = links.single()
-                path != null -> target = PreviewTarget.RemotePath(path)
-                links.isNotEmpty() || tap.looksLikeFile() -> pending = tap
-                else -> return@setTapInterceptor false
-            }
-            true
+            val osc = terminal?.capturedOscLinks(includeFiles = true).orEmpty()
+            tap.intercept(osc, host, isCodex, { target = it }, { pending = tap })
         }
-        onDispose { viewport.terminalView.setTapInterceptor(null) }
+        onDispose {
+            viewport.terminalView.setTapInterceptor(null)
+            viewport.terminalView.setOnTouchListener(null)
+        }
     }
     target?.let {
         EinkMediaPreviewDialog(it, files, LocalContext.current) { target = null }
@@ -120,16 +143,45 @@ internal fun EinkTerminalPreview(
         pending = null
         target = PreviewTarget.RemoteUrl(item.fullUrl, item.fullUrl, item.name)
     }
+    var showRecent by remember(tap, retry) { mutableStateOf(false) }
     LaunchedEffect(tap, retry) {
+        val snapshot = if (tap.underlined && terminal != null) {
+            withTimeoutOrNull(2500) {
+                try {
+                    screenPreviewLinks(terminal.previewScreen())
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }.orEmpty()
+        } else emptyList()
+        val direct = tap.links(snapshot, host)
+        val captured = terminal?.capturedOscLinks(includeFiles = true).orEmpty()
+        val paths = tap.fileHints(snapshot).ifEmpty { tap.fileHints(captured) }
+        if (direct.size == 1 && paths.isEmpty()) {
+            pending = null
+            target = direct.single()
+            return@LaunchedEffect
+        }
         val recent = fetchRecentMedia(host)
         onRecent(recent)
-        val matches = tap.candidates(recent)
-        if (matches.size == 1) select(matches.single()) else choices = matches
+        val matches = if (paths.isNotEmpty()) recent.atPaths(paths) else tap.candidates(recent)
+        if (matches.size == 1) {
+            select(matches.single())
+        } else {
+            showRecent = matches.isEmpty() && recent.isNotEmpty()
+            choices = if (showRecent) recent else matches
+        }
     }
     val options = choices
     AlertDialog(
         onDismissRequest = { pending = null },
-        title = { Text(if (options.isNullOrEmpty()) "手機預覽" else "請選擇同名檔案") },
+        title = { Text(when {
+            showRecent -> "找不到對應檔案，請從最近預覽選取"
+            options.isNullOrEmpty() -> "手機預覽"
+            else -> "請選擇同名檔案"
+        }) },
         text = {
             when {
                 options == null -> Text("正在取得最新媒體清單…")
