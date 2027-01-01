@@ -26,6 +26,7 @@ class SettingsTest {
         assertEquals(13, s.textSizeSp())
         assertTrue(s.phoneMode.value)
         assertEquals(KeepScreenOn.WORKING, s.keepScreenOn.value)
+        assertFalse(s.openKeyboardManually.value)
         assertTrue(s.haptics.value)
         assertTrue(s.commandCopyPill.value)
         assertEquals(emptySet<String>(), s.hiddenKeys.value)
@@ -47,6 +48,7 @@ class SettingsTest {
     fun changesAreSavedForTheNextLaunch() {
         val s = Settings(context, prefs)
         s.keepScreenOn.value = KeepScreenOn.ALWAYS
+        s.openKeyboardManually.value = true
         s.haptics.value = false
         s.commandCopyPill.value = false
         s.hiddenKeys.value = setOf("pgup", "~")
@@ -56,6 +58,7 @@ class SettingsTest {
 
         val again = Settings(context, prefs)
         assertEquals(KeepScreenOn.ALWAYS, again.keepScreenOn.value)
+        assertTrue(again.openKeyboardManually.value)
         assertFalse(again.haptics.value)
         assertFalse(again.commandCopyPill.value)
         assertEquals(setOf("pgup", "~"), again.hiddenKeys.value)

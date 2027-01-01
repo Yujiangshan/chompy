@@ -153,13 +153,17 @@ class KeypadState {
     fun close() { panel = null }
 }
 
-/** A stable row of keys above the composer. The grid floats so opening it never resizes the PTY. */
+/**
+ * A stable row of keys above the composer. The grid floats so opening it never resizes the PTY.
+ * With [onOpenKeyboard], the keyboard button opens the closed keyboard rather than leaving direct typing.
+ */
 @Composable
 internal fun KeyBar(
     controls: TerminalControls,
     directTyping: Boolean,
     onPaste: () -> Unit,
     onToggleTyping: () -> Unit,
+    onOpenKeyboard: (() -> Unit)? = null,
     shiftTab: Boolean = true,
     keys: List<String> = DEFAULT_KEY_BAR_IDS,
     stripShown: Boolean = false,
@@ -244,10 +248,14 @@ internal fun KeyBar(
 
     @Composable
     fun keyboard() {
-        IconButton(onClick = { keypad.close(); onToggleTyping() }) {
+        IconButton(onClick = { keypad.close(); (onOpenKeyboard ?: onToggleTyping)() }) {
             Icon(
-                if (directTyping) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
-                if (directTyping) "Use the message box" else "Type straight into the terminal",
+                if (directTyping && onOpenKeyboard == null) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
+                when {
+                    onOpenKeyboard != null -> "Open the keyboard"
+                    directTyping -> "Use the message box"
+                    else -> "Type straight into the terminal"
+                },
                 tint = if (directTyping) Rex.accent else Rex.textDim,
             )
         }

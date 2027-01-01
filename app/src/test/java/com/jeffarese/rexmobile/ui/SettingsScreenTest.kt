@@ -137,6 +137,8 @@ class SettingsScreenTest {
         assertFalse(settings.haptics.value)
         scrollTo("Fit to this phone").performClick()
         assertFalse(settings.phoneMode.value)
+        scrollTo("Open keyboard manually").performClick()
+        assertTrue(settings.openKeyboardManually.value)
         scrollTo("Vibrate").performClick()
         assertFalse(settings.alertVibrate.value)
         scrollTo("Say when scrolling lags").performClick()
