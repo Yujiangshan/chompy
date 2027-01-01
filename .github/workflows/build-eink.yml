@@ -46,7 +46,10 @@ jobs:
           KEY_ALIAS: ${{ secrets.EINK_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.EINK_KEY_PASS }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "Missing E-Ink signing key. Refusing to publish a debug-signed update."
+            exit 1
+          else
             printf '%s' "$KEYSTORE_B64" | base64 -d > release-eink.p12
             cat > keystore.properties <<EOF
           storeFile=release-eink.p12
@@ -58,6 +61,9 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Test E-Ink media tap routing
+        run: ./gradlew :app:testDebugUnitTest --tests '*EinkMediaTapTest' --no-daemon
 
       - name: Build Release APK
         run: ./gradlew :app:assembleRelease --no-daemon
@@ -87,15 +93,15 @@ jobs:
         run: |
           TAG="v${{ steps.meta.outputs.version }}"
           APK="dist/chompy-eink-${{ steps.meta.outputs.version }}.apk"
-          gh release delete "$TAG" --yes 2>/dev/null || true
-          git push origin ":refs/tags/$TAG" 2>/dev/null || true
           gh release create "$TAG" "$APK" \
-            --target eink \
+            --target "$(git rev-parse HEAD)" \
             --latest \
             --title "Chompy E-Ink $TAG" \
             --notes "Chompy E-Ink $TAG (coexists as Chompy E-Ink):
           - LXGW WenKai Mono Medium font (matching Mac Rex)
           - Pure black-on-white E-Ink Pure theme (#FFFFFF / #000000, 21:1 contrast)
           - Auto high-contrast guard & soft light-gray bubbles (#E8E8E8) for dark-mode CLIs (Codex / Claude / agy)
-          - In-app image/video/audio preview & browser new-tab open (auto-maps localhost:18790 to active LAN/EasyTier IP)
+          - 手機優先開啟影音、圖片和 HTML。缺少連結時重新查詢最近檔案，同名時可選資料夾
+          - 內建播放器起播失敗時自動重試，支援手動重連
+          - 保留墨水屏底欄摺疊，整合上游中日韓輸入和手動開啟鍵盤設定
           - Persistent release signature for seamless in-place & in-app self-updates"
