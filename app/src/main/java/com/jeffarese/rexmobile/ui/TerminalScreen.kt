@@ -272,7 +272,6 @@ private fun ActiveTerminal(
     var menuOscLinks by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     var menuMediaPaths by remember { mutableStateOf(emptyList<String>()) }
     var recentMedia by remember(conn.config.url) { mutableStateOf(emptyList<RecentMediaItem>()) }
-    var directPreview by remember { mutableStateOf<PreviewTarget?>(null) }
     var linksDialog by remember { mutableStateOf<List<String>?>(null) }
     var commandsSheet by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -406,23 +405,6 @@ private fun ActiveTerminal(
     val modifiers = remember(terminal) { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
     viewport.onTap = { if (directTyping && !manualKeyboard) viewport.showKeyboard() }
-    LaunchedEffect(conn.config.url, blockId) {
-        val fresh = fetchRecentMedia(conn.config.url)
-        if (fresh.isNotEmpty()) recentMedia = fresh
-    }
-    DisposableEffect(viewport, terminal, recentMedia, conn.config.url) {
-        viewport.terminalView.setTapInterceptor { col, _, rowText ->
-            val osc = terminal?.capturedOscLinks().orEmpty()
-            val hit = matchTappedMedia(col, rowText, osc, recentMedia, conn.config.url)
-            if (hit != null) {
-                directPreview = hit
-                true
-            } else {
-                false
-            }
-        }
-        onDispose { viewport.terminalView.setTapInterceptor(null) }
-    }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> t.sendKey(key) } }
     LaunchedEffect(modifiers) {
@@ -929,14 +911,7 @@ private fun ActiveTerminal(
             onDismiss = { output = null },
         )
     }
-    directPreview?.let { target ->
-        EinkMediaPreviewDialog(
-            target = target,
-            remoteFiles = remoteFiles,
-            context = context,
-            onClose = { directPreview = null },
-        )
-    }
+    EinkTerminalPreview(viewport, terminal, conn.config.url, remoteFiles) { recentMedia = it }
     linksDialog?.let { links ->
         EinkLinksAndMediaDialog(
             links = links,
