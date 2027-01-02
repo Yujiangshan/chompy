@@ -102,6 +102,8 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     /** The key bar's keys in the order the user put them; keys missing from it go after, in the bar's own order. */
     val keyOrder = list(KEY_ORDER)
 
+    internal val joystick = joystickSetting(prefs)
+
     val agentKeys = bool("agent_keys", true)
 
     /** What Claude's strip shows, in order, or null for its defaults. Shown rather than hidden: most commands start off it. */

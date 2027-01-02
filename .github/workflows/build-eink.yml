@@ -62,8 +62,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Test E-Ink preview links and playback timeouts
-        run: ./gradlew :app:testDebugUnitTest --tests '*EinkMediaTapTest' --tests '*EinkPlaybackWatchTest' --no-daemon
+      - name: Test E-Ink joystick, preview links, media checks and playback timeouts
+        run: ./gradlew :app:testDebugUnitTest --tests '*EinkMediaTapTest' --tests '*EinkPlaybackWatchTest' --tests '*EinkJoystickTest' --tests '*EinkMediaCheckTest' --no-daemon
 
       - name: Build Release APK
         run: ./gradlew :app:assembleRelease --no-daemon
@@ -101,6 +101,8 @@ jobs:
           - LXGW WenKai Mono Medium font (matching Mac Rex)
           - Pure black-on-white E-Ink Pure theme (#FFFFFF / #000000, 21:1 contrast)
           - Auto high-contrast guard & soft light-gray bubbles (#E8E8E8) for dark-mode CLIs (Codex / Claude / agy)
+          - 四向搖桿可輕滑單步、按住連移、點按展開方向鍵。Settings → Key bar 可調整速度或還原原有按鍵
+          - 預覽媒體可重測內網連線及影音分段讀取，區分逾時、拒絕存取及清單空白
           - 手機優先開啟影音、圖片和 HTML。缺少連結時重新查詢最近檔案，同名時可選資料夾
           - 內建 Media3 ExoPlayer，支援串流緩衝、首幀逾時重試、停滯續播和瀏覽器備援
           - 保留墨水屏底欄摺疊，整合上游中日韓輸入和手動開啟鍵盤設定

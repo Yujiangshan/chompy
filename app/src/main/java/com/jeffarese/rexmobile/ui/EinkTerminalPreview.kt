@@ -143,6 +143,7 @@ internal fun EinkTerminalPreview(
         pending = null
         target = PreviewTarget.RemoteUrl(item.fullUrl, item.fullUrl, item.name)
     }
+    var problem by remember(tap, retry) { mutableStateOf<String?>(null) }
     var showRecent by remember(tap, retry) { mutableStateOf(false) }
     LaunchedEffect(tap, retry) {
         val snapshot = if (tap.underlined && terminal != null) {
@@ -164,8 +165,10 @@ internal fun EinkTerminalPreview(
             target = direct.single()
             return@LaunchedEffect
         }
-        val recent = fetchRecentMedia(host)
-        onRecent(recent)
+        val result = checkRecent(host)
+        problem = result.error
+        val recent = result.items
+        if (result.error == null) onRecent(recent)
         val matches = if (paths.isNotEmpty()) recent.atPaths(paths) else tap.candidates(recent)
         if (matches.size == 1) {
             select(matches.single())
@@ -185,7 +188,7 @@ internal fun EinkTerminalPreview(
         text = {
             when {
                 options == null -> Text("正在取得最新媒體清單…")
-                options.isEmpty() -> Text("連不上預覽服務或最近清單中找不到這個檔案。請確認內網連線，或從頂部的「預覽媒體」選取檔案。")
+                options.isEmpty() -> Text(problem ?: "清單中找不到這個檔案。請更新連結或從頂部的「預覽媒體」選取檔案。")
                 else -> Column(Modifier.verticalScroll(rememberScrollState())) {
                     for (item in options) {
                         Text(item.name + "\n" + item.folder, Modifier.fillMaxWidth()

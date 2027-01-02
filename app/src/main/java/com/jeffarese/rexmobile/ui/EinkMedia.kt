@@ -63,7 +63,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -122,41 +121,6 @@ internal fun rewriteLocalPreviewUrl(url: String, hostUrl: String?): String {
     val scheme = m.groupValues[1]
     val path = m.groupValues[4]
     return "$scheme$formattedHost$port$path"
-}
-
-/** Fetch recently registered media from Mac's 18790 LAN/EasyTier preview service. */
-internal suspend fun fetchRecentMedia(hostUrl: String?): List<RecentMediaItem> = withContext(Dispatchers.IO) {
-    val host = lanMediaHost(hostUrl)
-    val base = "http://$host:18790"
-    try {
-        val req = Request.Builder().url("$base/recent").get().build()
-        previewHttp.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext emptyList()
-            val body = resp.body?.string().orEmpty()
-            val arr = JSONArray(body)
-            buildList(arr.length()) {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id")
-                    val name = o.optString("name")
-                    val urlPath = o.optString("url")
-                    if (id.isNotBlank() && name.isNotBlank() && urlPath == "/preview/$id" && PREVIEW_URL_IN_LINE.matches(base + urlPath)) {
-                        add(
-                            RecentMediaItem(
-                                id = id,
-                                name = name,
-                                folder = o.optString("folder"),
-                                type = o.optString("type", "image"),
-                                fullUrl = "$base$urlPath",
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-    } catch (_: Exception) {
-        emptyList()
-    }
 }
 
 /** Media file paths visible in the terminal's text and scrollback, newest first. */
@@ -224,17 +188,31 @@ internal fun EinkLinksAndMediaDialog(
     onDismiss: () -> Unit,
 ) {
     var activePreview by remember { mutableStateOf<PreviewTarget?>(null) }
-    var recent by remember { mutableStateOf(initialRecent) }
-    var loadingRecent by remember { mutableStateOf(true) }
+    var recent by remember(hostUrl) { mutableStateOf(initialRecent) }
+    var retry by remember(hostUrl) { mutableStateOf(0) }
+    var checking by remember(hostUrl, retry) { mutableStateOf(true) }
+    var status by remember(hostUrl, retry) { mutableStateOf("正在檢查媒體連線…") }
+    var cached by remember(hostUrl, retry) { mutableStateOf(recent.isNotEmpty()) }
 
-    LaunchedEffect(hostUrl) {
-        loadingRecent = true
-        val fresh = fetchRecentMedia(hostUrl)
-        if (fresh.isNotEmpty()) {
-            recent = fresh
-            onRecentLoaded(fresh)
+    LaunchedEffect(hostUrl, retry) {
+        val result = checkRecent(hostUrl)
+        if (result.error != null) {
+            status = result.error
+        } else {
+            cached = false
+            recent = result.items
+            onRecentLoaded(recent)
+            val sample = recent.firstOrNull { it.name.substringAfterLast('.').lowercase() in EINK_AV_EXTS }
+            status = when {
+                recent.isEmpty() -> "已連線 · 尚無已登記的媒體"
+                sample == null -> "已連線 · 媒體清單正常"
+                else -> {
+                    status = "已連線 · 檢查影音分段讀取…"
+                    checkStream(sample)
+                }
+            }
         }
-        loadingRecent = false
+        checking = false
     }
 
     activePreview?.let { target ->
@@ -267,8 +245,15 @@ internal fun EinkLinksAndMediaDialog(
         title = { Text("手機預覽媒體與連結") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(status, color = Rex.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("${lanMediaHost(hostUrl)}:18790", color = Rex.textDim, fontSize = 12.sp)
+                    }
+                    TextButton(enabled = !checking, onClick = { retry++ }) { Text("重測") }
+                }
                 if (recent.isNotEmpty()) {
-                    Text("最近媒體預覽（18790 內網 / EasyTier）", color = Rex.textFaint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (cached) "上次清單" else "最近媒體預覽", color = Rex.textFaint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     recent.forEach { item ->
                         Row(
@@ -300,12 +285,6 @@ internal fun EinkLinksAndMediaDialog(
                                 Icon(Icons.AutoMirrored.Outlined.OpenInNew, "新分頁打開", tint = Rex.textDim, modifier = Modifier.size(18.dp))
                             }
                         }
-                    }
-                } else if (loadingRecent) {
-                    Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), color = Rex.accent, strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("正在讀取最近媒體清單…", color = Rex.textDim, fontSize = 13.sp)
                     }
                 }
 
@@ -387,14 +366,6 @@ internal fun EinkLinksAndMediaDialog(
                             }
                         }
                     }
-                }
-
-                if (!loadingRecent && recent.isEmpty() && mergedLinks.isEmpty() && mediaPaths.isEmpty()) {
-                    Text(
-                        "目前沒有偵測到媒體或連結。\n如剛更新 rex_preview.py，請確認 Mac 端已重啟 18790 服務且手機與 Mac 在同一內網或 EasyTier。",
-                        color = Rex.textDim,
-                        fontSize = 13.sp,
-                    )
                 }
             }
         },
@@ -543,7 +514,7 @@ private suspend fun loadPreviewUrl(url: String, preferredTitle: String): Preview
         val headReq = Request.Builder().url(url).head().build()
         val (finalUrl, contentType) = previewHttp.newCall(headReq).execute().use { resp ->
             if (!resp.isSuccessful) {
-                return@withContext PreviewState.Error("預覽服務回應 ${resp.code}：請確認 Mac 上的 rex_preview 服務已重啟且與手機在同一內網或 EasyTier。", url)
+                return@withContext PreviewState.Error(mediaProblem(resp.code), url)
             }
             resp.request.url.toString() to resp.header("Content-Type").orEmpty().lowercase()
         }
@@ -569,7 +540,7 @@ private suspend fun loadPreviewUrl(url: String, preferredTitle: String): Preview
             else -> PreviewState.Error("無法辨識檔案格式。", url)
         }
     } catch (e: Exception) {
-        PreviewState.Error("無法連線預覽服務：${e.message ?: "連線失敗"}", url)
+        PreviewState.Error(mediaProblem(e), url)
     }
 }
 

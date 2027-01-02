@@ -1453,6 +1453,7 @@ internal fun InputPanel(
             }
             Box(Modifier.swipesVertically(onUp = { raise(true) }, onDown = { if (raised) raised = false else onCollapse?.invoke() })) {
                 KeyBar(
+                    joystick = model.settings.joystick.flow.collectAsState().value,
                     agentActions = actions,
                     showActions = !started,
                     controls = controls, directTyping = directTyping, onPaste = onPaste, onToggleTyping = onToggleTyping,
